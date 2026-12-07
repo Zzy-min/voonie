@@ -1,0 +1,74 @@
+{
+  "apis": [
+    {
+      "name": "openDiaryEditor",
+      "description": "打开写日记/录音记录页面，让用户亲自填写或录音，不自动申请麦克风、不生成或提交日记。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "type": "string",
+            "description": "用户明确给出的真实YYYY-MM-DD日期；未给出则省略"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "navigation_pending"
+            ]
+          }
+        }
+      },
+      "_meta": {
+        "ui": {
+          "pagePath": "/pages/record/index"
+        }
+      }
+    },
+    {
+      "name": "prepareDiaryDraft",
+      "description": "将用户明确提供的日常经历文字填写到日记编辑页草稿，让用户核对后自行保存或生成日记。仅填写草稿，绝不自动生成/提交或覆盖既有草稿。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "用户提供的日记原文，不编造经历"
+          },
+          "date": {
+            "type": "string",
+            "description": "用户明确指定的真实YYYY-MM-DD日期，可省略"
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "navigation_pending"
+            ]
+          }
+        }
+      },
+      "_meta": {
+        "ui": {
+          "pagePath": "/pages/record/index"
+        }
+      }
+    }
+  ],
+  "components": []
+}

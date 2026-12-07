@@ -3,12 +3,14 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
+from time import perf_counter
 from io import BytesIO
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, Response, UploadFile, status
 from PIL import Image
 from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
@@ -21,6 +23,8 @@ from voonie.backend.app.core.exceptions import ApiError
 from voonie.backend.app.db.models import Character, DiaryArtifact, DiaryEntry, DiaryReference, Job, Panel, User
 from voonie.backend.app.db.session import get_db
 from voonie.backend.app.schemas.entries import EntryListResponse, EntryResponse, EntryUpdate, TextEntryCreate
+from voonie.backend.app.schemas.entries import TranscriptPolishRequest
+from voonie.backend.app.services.transcript_polisher import PolishResult
 from voonie.backend.app.api.routers.jobs import enqueue_comic_job
 from voonie.backend.app.models.schemas import CharacterConfig
 from voonie.backend.app.schemas.jobs import EntryComicJobRequest, JobQueuedResponse
@@ -132,6 +136,7 @@ async def create_text_entry(
 @router.post("/voice", response_model=EntryResponse, status_code=status.HTTP_201_CREATED)
 async def create_voice_entry(
     request: Request,
+    response: Response,
     audio_file: UploadFile = File(...),
     local_id: str = Form(min_length=1, max_length=255),
     entry_date: datetime = Form(),
@@ -167,6 +172,13 @@ async def create_voice_entry(
     reserved = False
     content_hasher = hashlib.sha256()
     header = bytearray()
+    started = checkpoint = perf_counter()
+    timings = {}
+    def mark(stage: str) -> None:
+        nonlocal checkpoint
+        now = perf_counter()
+        timings[stage] = round((now - checkpoint) * 1000, 1)
+        checkpoint = now
     try:
         with temp_path.open("wb") as output:
             while chunk := await audio_file.read(1024 * 1024):
@@ -192,6 +204,7 @@ async def create_voice_entry(
             raise ApiError(415, "invalid_audio_content", "Audio duration metadata is invalid") from exc
         if not is_within_audio_duration_limit(duration, request.app.state.settings.MAX_AUDIO_SECONDS):
             raise ApiError(413, "audio_too_long", "Audio duration exceeds the configured limit")
+        mark("metadata")
 
         source_hash = source_fingerprint("voice", content_hasher.hexdigest(), entry_date, timezone_name)
         existing = await db.scalar(
@@ -234,20 +247,22 @@ async def create_voice_entry(
         await db.refresh(placeholder)
         reserved = True
         audio_bytes = await asyncio.to_thread(temp_path.read_bytes)
+        mark("reserve")
         audio = await request.app.state.asr_service.transcribe(audio_bytes, filename=audio_file.filename or temp_path.name)
+        mark("asr")
         await review_text(request, current_user, audio)
-        emotion, events, status_name = await analyze_entry_text(
-            request,
-            audio,
-            extra={"_source_hash": source_hash, "_status": "draft", "_confirmed": False},
-        )
+        mark("review")
         placeholder.redacted_text = audio
-        placeholder.emotion_json = emotion
-        placeholder.event_json = events
-        placeholder.status = "draft" if status_name != "analysis_failed" else "analysis_failed"
+        # Return text immediately; semantic analysis belongs to confirmation/generation.
+        placeholder.emotion_json = {}
+        placeholder.event_json = {"_source_hash": source_hash, "_raw_transcript": audio,
+                                  "_confirmed": False, "analysis_pending": True}
+        placeholder.status = "draft"
         placeholder.audio_delete_after = None
         await db.commit()
         await db.refresh(placeholder)
+        mark("save")
+        response.headers["Server-Timing"] = ", ".join(f"{stage};dur={ms}" for stage, ms in timings.items())
         return serialize(placeholder)
     except Exception:
         if reserved and placeholder.status == "processing":
@@ -255,6 +270,10 @@ async def create_voice_entry(
             await db.commit()
         raise
     finally:
+        # Durations only; diaries, filenames, credentials and user IDs stay private.
+        logging.getLogger("uvicorn.error").info(
+            "voice_processing ms=%.1f stages=%s", (perf_counter() - started) * 1000, timings
+        )
         temp_path.unlink(missing_ok=True)
 
 
@@ -299,6 +318,7 @@ async def get_entry(entry_id: str, current_user: User = Depends(get_current_user
 
 
 @router.patch("/{entry_id}", response_model=EntryResponse)
+@router.post("/{entry_id}/confirm", response_model=EntryResponse)
 async def update_entry(
     body: EntryUpdate,
     entry_id: str,
@@ -317,7 +337,8 @@ async def update_entry(
     for key, value in changes.items():
         setattr(entry, key, value)
     if "text" in body.model_fields_set or body.status == "confirmed":
-        extra = {"_source_hash": entry.event_json.get("_source_hash")}
+        extra = {key: value for key, value in entry.event_json.items()
+                 if key in {"_source_hash", "_raw_transcript"}}
         emotion, events, status_name = await analyze_entry_text(request, entry.redacted_text, extra=extra)
         entry.emotion_json = emotion
         entry.event_json = events
@@ -343,6 +364,23 @@ async def update_entry(
     await db.commit()
     await db.refresh(entry)
     return serialize(entry)
+
+
+@router.post("/{entry_id}/polish", response_model=PolishResult)
+async def polish_transcript(
+    entry_id: str,
+    body: TranscriptPolishRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await owned_entry(db, entry_id, current_user.id)
+    await request.app.state.rate_limiter.consume(db, current_user.id, "transcript_polish", 30)
+    await review_text(request, current_user, body.text)
+    proposal = await request.app.state.transcript_polisher.polish(body.text)
+    await review_text(request, current_user, proposal.text)
+    # Return a proposal only: concurrent user edits in the entry are never overwritten.
+    return proposal
 
 
 @router.delete("/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -457,6 +495,8 @@ async def create_entry_comic_job(
     character = body.character if body else CharacterConfig()
     character_bible = None
     character_seed = None
+    character_identity_version = None
+    selected_character_id = None
     reference_b64 = body.ref_image_b64 if body else None
     reference_already_stored = False
     diary_references = []
@@ -494,6 +534,8 @@ async def create_entry_comic_job(
         )
         character_bible = saved_character.bible_json
         character_seed = saved_character.seed
+        selected_character_id = saved_character.id
+        character_identity_version = saved_character.version
         # 早期版本为所有自定义角色写入了默认女孩设定，导致男生或其他形象
         # 与“棕色短发、黄色卫衣、圆眼镜”冲突。只兼容清理这组旧默认值，
         # 用户显式维护过的角色 bible 仍完整保留。
@@ -520,11 +562,20 @@ async def create_entry_comic_job(
             reference_already_stored = True
     if body and body.style_preset_override:
         character = character.model_copy(update={"style_preset": body.style_preset_override})
+    if entry.event_json.get("analysis_pending"):
+        extra = {key: value for key, value in entry.event_json.items()
+                 if key in {"_source_hash", "_raw_transcript"}}
+        emotion, events, status_name = await analyze_entry_text(request, entry.redacted_text, extra=extra)
+        entry.emotion_json, entry.event_json, entry.status = emotion, events, status_name
+        await db.commit()
     payload = {
         "text": entry.redacted_text,
+        "raw_transcript": entry.event_json.get("_raw_transcript", entry.redacted_text),
         "character": character.model_dump(mode="json"),
         "character_bible": character_bible,
         "character_seed": character_seed,
+        "character_id": selected_character_id,
+        "character_version": character_identity_version,
         "custom_style": body.custom_style if body else None,
         "aspect_ratio": body.aspect_ratio if body else "4:3",
         "ref_image_b64": reference_b64,

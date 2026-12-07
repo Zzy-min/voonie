@@ -20,6 +20,106 @@ function setup() {
 }
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
+test("voice upload starts directly and records transport durations without private text", async () => {
+  const { api, wx, storage, calls } = setup();
+  let upload, progress, headers;
+  wx.uploadFile = options => { upload = options; return { abort() {}, onProgressUpdate(cb) { progress = cb; }, onHeadersReceived(cb) { headers = cb; } }; };
+  const pending = api.uploadVoiceFile('/private/voice.aac', 'local');
+  assert.equal(calls.length, 0);
+  progress({ progress: 100 });
+  headers({ header: { 'Server-Timing': 'asr;dur=100' } });
+  await upload.success({ statusCode: 201, data: JSON.stringify({ id: 'entry', redacted_text: '私人日记' }), header: { 'Server-Timing': 'asr;dur=100' } });
+  assert.equal((await pending).transcript, '私人日记');
+  const timing = storage.get('voling_voice_last_timing');
+  assert.equal(typeof timing.sentMs, 'number');
+  assert.equal(timing.serverTiming, 'asr;dur=100');
+  assert.equal(JSON.stringify(timing).includes('私人'), false);
+});
+
+test("voice upload cannot return a previous account response", async () => {
+  const { api, wx } = setup(); let upload;
+  wx.uploadFile = options => { upload = options; return { abort() {} }; };
+  const pending = api.uploadVoiceFile('/voice.aac', 'local');
+  const rejected = assert.rejects(pending, error => error.code === 'stale_session');
+  api.clearTokens();
+  await upload.success({ statusCode: 201, data: JSON.stringify({ id: 'entry', redacted_text: 'private' }) });
+  await rejected;
+});
+
+test("voice upload refresh cannot clear the newly switched account", async () => {
+  const { api, wx, storage, calls } = setup(); let upload;
+  storage.set('voonie_refresh_token', 'old-refresh');
+  wx.uploadFile = options => { upload = options; return { abort() {} }; };
+  const pending = api.uploadVoiceFile('/voice.aac', 'local');
+  const rejected = assert.rejects(pending, error => error.code === 'stale_session');
+  const handling = upload.success({ statusCode: 401, data: '{}' });
+  await flush();
+  api.clearTokens();
+  storage.set('voonie_access_token', 'new-account');
+  storage.set('voling_session_user', 'b');
+  calls[0].success({ statusCode: 401, data: {} });
+  await handling; await rejected;
+  assert.equal(storage.get('voonie_access_token'), 'new-account');
+});
+
+test("speech cleanup and confirmation use authenticated versioned POST endpoints", async()=>{
+  const {api,calls}=setup();
+  const proposal=api.polishTranscript("entry/a", "原文");
+  assert.match(calls[0].url,/\/api\/v1\/entries\/entry%2Fa\/polish$/);
+  assert.equal(calls[0].method,"POST");assert.equal(calls[0].header.Authorization,"Bearer token");
+  calls[0].success({statusCode:200,data:{text:"原文"}});await proposal;
+  const confirmation=api.confirmVoiceEntry("entry/a","整理后");
+  assert.match(calls[1].url,/\/api\/v1\/entries\/entry%2Fa\/confirm$/);
+  assert.equal(calls[1].method,"POST");assert.equal(calls[1].data.status,"confirmed");
+  calls[1].success({statusCode:200,data:{id:"entry/a"}});await confirmation;
+});
+
+test("overlapping profile reads share one request and later reads stay fresh", async () => {
+  const { api, calls } = setup();
+  const first = api.getCurrentUser(), second = api.getCurrentUser();
+  assert.equal(calls.length, 1);
+  calls[0].success({ statusCode: 200, data: { id: "a", nickname: "test" } });
+  await Promise.all([first, second]);
+  const next = api.getCurrentUser();
+  assert.equal(calls.length, 2);
+  calls[1].success({ statusCode: 200, data: { id: "a", nickname: "updated" } });
+  assert.equal((await next).nickname, "updated");
+});
+
+test("expired refresh tokens settle concurrent reads without recursively refreshing", async () => {
+  const { api, calls, storage } = setup();
+  storage.set("voonie_refresh_token", "expired-refresh");
+  const first = api.getCurrentUser(), second = api.getCurrentUser();
+  const settled = Promise.allSettled([first, second]);
+  calls[0].success({ statusCode: 401, data: {} });
+  await flush();
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].url, /auth\/refresh$/);
+  calls[1].success({ statusCode: 401, data: {} });
+  for (const result of await settled) {
+    assert.equal(result.status, "rejected");
+    assert.equal(result.reason.code, "stale_session");
+  }
+  assert.equal(storage.has("voonie_access_token"), false);
+  assert.equal(calls.length, 2);
+});
+
+test("profile page starts independent reads together and coalesces lifecycle refreshes", async () => {
+  const pending = [], calls = [];
+  const wait = (name) => { calls.push(name); return new Promise((resolve) => pending.push(resolve)); };
+  const page = loadMiniProgram("pages/profile/index.ts", { api: {
+    getSessionScope: () => "a", getAccessToken: () => "token", getSavedUser: () => null,
+    getCurrentUser: () => wait("profile"), listDiaries: () => wait("diaries"),
+    getPreferences: () => wait("preferences"),
+  } });
+  const first = page.loadUserData(), second = page.loadUserData();
+  assert.deepEqual(calls, ["profile", "diaries", "preferences"]);
+  pending[0]({ id: "a", nickname: "test" }); pending[1]([]); pending[2]({ memory_opt_in: false });
+  await Promise.all([first, second]);
+  assert.equal(page.data.nickname, "test");
+  assert.equal(page.data.memoryOptIn, false);
+});
+
 test("diary requests coalesce and invalidate after updates", async () => {
   const { api, calls } = setup();
   const first = api.listDiaries(), second = api.listDiaries();

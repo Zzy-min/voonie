@@ -1,0 +1,19 @@
+{
+  "size": {
+    "total": 1986280,
+    "packages": [
+      {
+        "name": "TOTAL",
+        "size": 1986280
+      },
+      {
+        "name": "main",
+        "size": 1961488
+      },
+      {
+        "name": "/skills/",
+        "size": 24792
+      }
+    ]
+  }
+}

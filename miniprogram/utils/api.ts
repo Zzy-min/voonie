@@ -240,6 +240,7 @@ export function mediaUrl(value?: string | null): string {
 }
 
 const mediaDownloadCache = new Map<string, Promise<string>>();
+const readRequests = new Map<string, Promise<any>>();
 import { createPool } from "./asyncPool";
 import { notifySessionChanged } from "./petConversation";
 const mediaPool = createPool(3);
@@ -523,7 +524,7 @@ export async function refreshSession(): Promise<boolean> {
   if (!refreshToken) return false;
 
   try {
-    const res: any = await request(
+    const res: any = await requestAttempt(
       "/api/v1/auth/refresh",
       { method: "POST", data: { refresh_token: refreshToken } },
       false // 刷新接口自身不再触发 401 刷新，避免递归
@@ -803,6 +804,25 @@ export async function uploadCharacterReference(characterId: string, filePath: st
 
 // ==================== 日记与录音接口 ====================
 
+export interface TranscriptPolishResult {
+  original_text: string;
+  text: string;
+  mode: "basic" | "ai" | "fallback";
+  requires_confirmation: boolean;
+  changes: Array<{ start: number; end: number; before: string; after: string }>;
+  warnings: string[];
+}
+
+export function polishTranscript(entryId: string, text: string): Promise<TranscriptPolishResult> {
+  return request(`/api/v1/entries/${encodeURIComponent(entryId)}/polish`, {
+    method: "POST", data: { text }, timeout: 18000,
+  });
+}
+
+export function confirmVoiceEntry(entryId: string, text: string): Promise<any> {
+  return request(`/api/v1/entries/${encodeURIComponent(entryId)}/confirm`, { method: "POST", data: { text, status: "confirmed" } });
+}
+
 // POST /api/v1/entries/voice（multipart）→ EntryResponse
 export async function uploadVoiceFile(
   tempFilePath: string,
@@ -816,6 +836,10 @@ export async function uploadVoiceFile(
 ): Promise<{ transcript: string; entry_id: string }> {
   const apiBase = getApiBase();
   const token = getAccessToken();
+  const revision = sessionRevision;
+  const started = Date.now();
+  let sentMs: number | null = null;
+  let serverTiming = "";
 
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -853,6 +877,16 @@ export async function uploadVoiceFile(
       },
       success: async (res) => {
         if (settled) return;
+        if (revision !== sessionRevision) {
+          finishReject(new ApiError(0, "stale_session", "账号已切换"));
+          return;
+        }
+        // Numeric transport diagnostics only: never log audio, text, tokens or IDs.
+        const timing = { totalMs: Date.now() - started, sentMs,
+          status: res.statusCode, attempt: networkAttempt,
+          serverTiming };
+        console.info("voling.voice.performance", timing);
+        try { wx.setStorageSync("voling_voice_last_timing", timing); } catch (_) {}
         // The upload request has received its terminal HTTP response. Any 401
         // refresh/retry below owns a fresh timeout, so the original timer must
         // not race and reject while that retry is still active.
@@ -871,7 +905,11 @@ export async function uploadVoiceFile(
             });
           }
           let refreshed: boolean;
-          try { refreshed = await refreshPromise; } catch (error) { reject(error); return; }
+          try { refreshed = await refreshPromise; } catch (error) { finishReject(error); return; }
+          if (revision !== sessionRevision) {
+            finishReject(new ApiError(0, "stale_session", "账号已切换"));
+            return;
+          }
           if (refreshed) {
             try {
               finishResolve(await uploadVoiceFile(tempFilePath, localId, metadata, false, networkAttempt));
@@ -891,6 +929,10 @@ export async function uploadVoiceFile(
       },
       fail: (err) => {
         if (settled) return;
+        if (revision !== sessionRevision) {
+          finishReject(new ApiError(0, "stale_session", "账号已切换"));
+          return;
+        }
         const rawMessage = err && err.errMsg ? err.errMsg : "unknown";
         const isDomainError = /domain|合法域名|not in domain list/i.test(rawMessage);
         console.warn("Voice upload transport failed", rawMessage);
@@ -898,6 +940,7 @@ export async function uploadVoiceFile(
           clearTimeout(timeoutTimer);
           setTimeout(async () => {
             try {
+              if (revision !== sessionRevision) throw new ApiError(0, "stale_session", "账号已切换");
               finishResolve(await uploadVoiceFile(
                 tempFilePath,
                 localId,
@@ -917,6 +960,13 @@ export async function uploadVoiceFile(
           isDomainError ? "服务器域名尚未生效，请更新小程序版本后重试" : "语音上传失败，请检查网络"
         ));
       },
+    });
+    uploadTask.onProgressUpdate?.((progress) => {
+      if (sentMs === null && progress.progress >= 100) sentMs = Date.now() - started;
+    });
+    uploadTask.onHeadersReceived?.((result) => {
+      serverTiming = (String(result.header["Server-Timing"] || result.header["server-timing"] || "")
+        .match(/\b(?:metadata|reserve|asr|review|save);dur=\d+(?:\.\d+)?/g) || []).join(", ").slice(0, 250);
     });
   });
 }
@@ -1438,7 +1488,21 @@ function retryDelay(attempt: number): number {
   return 400 * Math.pow(2, attempt) + Math.floor(Math.random() * 180);
 }
 
-async function request<T = any>(
+function request<T = any>(path: string, options: Parameters<typeof requestAttempt>[1] = {}): Promise<T> {
+  // Only share overlapping reads. Include origin, credentials and session
+  // revision; completed responses are not cached here.
+  if ((options.method || "GET") !== "GET") return requestAttempt<T>(path, options);
+  const key = JSON.stringify([getApiBase(), sessionRevision, getAccessToken(), path, options]);
+  const pending = readRequests.get(key);
+  if (pending) return pending;
+  const promise = requestAttempt<T>(path, options).finally(() => {
+    if (readRequests.get(key) === promise) readRequests.delete(key);
+  });
+  readRequests.set(key, promise);
+  return promise;
+}
+
+async function requestAttempt<T = any>(
   path: string,
   options: {
     method?: "GET" | "POST" | "PUT" | "DELETE";
@@ -1486,7 +1550,7 @@ async function request<T = any>(
           setTimeout(async () => {
             try {
               if (revision !== sessionRevision) throw new ApiError(0, "stale_session", "账号已切换");
-              resolve(await request<T>(path, options, retry, true, networkAttempt + 1));
+              resolve(await requestAttempt<T>(path, options, retry, true, networkAttempt + 1));
             } catch (retryErr) {
               reject(retryErr);
             }
@@ -1502,7 +1566,7 @@ async function request<T = any>(
           if (revision !== sessionRevision) { reject(new ApiError(0, "stale_session", "账号已切换")); return; }
           if (refreshed) {
             try {
-              const retryRes = await request<T>(path, options, false, networkRetry, networkAttempt);
+              const retryRes = await requestAttempt<T>(path, options, false, networkRetry, networkAttempt);
               resolve(retryRes);
             } catch (retryErr) {
               reject(retryErr);
@@ -1535,7 +1599,7 @@ async function request<T = any>(
           setTimeout(async () => {
             try {
               if (revision !== sessionRevision) throw new ApiError(0, "stale_session", "账号已切换");
-              resolve(await request<T>(path, options, retry, true, networkAttempt + 1));
+              resolve(await requestAttempt<T>(path, options, retry, true, networkAttempt + 1));
             } catch (retryErr) {
               reject(retryErr);
             }

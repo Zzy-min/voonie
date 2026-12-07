@@ -17,11 +17,11 @@ test("keyboard resizes the chat viewport and scrolls after layout, including rep
   assert.equal(page.data.composerStyle, "bottom:320px;");
   assert.equal(page.data.scrollEndId, "");
   ticks.shift()();
-  assert.equal(page.data.scrollEndId, "chat-bottom");
+  assert.equal(page.data.scrollEndId, page.data.bottomAnchorId);
   page.applyKeyboardHeight(360);
   assert.equal(page.data.scrollEndId, "");
   ticks.shift()();
-  assert.equal(page.data.scrollEndId, "chat-bottom");
+  assert.equal(page.data.scrollEndId, page.data.bottomAnchorId);
   page.applyKeyboardHeight(0);
   ticks.shift()();
   assert.equal(page.data.viewportStyle, "");

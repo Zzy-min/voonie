@@ -1,0 +1,65 @@
+{
+  "apis": [
+    {
+      "name": "openDiaryReview",
+      "description": "回顾日记的页面入口。仅当用户要求查看自己的日记或心情记录时调用。date只可来自用户明确给出的日期；未说明日期时省略。不会检索或返回记录，不适用于通用问答或外部任务。未登录或请求登录时改用openDiaryLogin。用户拒绝登录/授权时不调用任何接口。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "type": "string",
+            "description": "用户明确指定的YYYY-MM-DD日期"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "navigation_pending"
+            ]
+          }
+        }
+      },
+      "_meta": {
+        "ui": {
+          "pagePath": "/pages/calendar/index"
+        }
+      }
+    },
+    {
+      "name": "openDiaryLogin",
+      "description": "仅在用户说明尚未登录、未授权或明确请求登录以查看本人记录时提供真实登录页入口。不会自动登录或同意协议；拒绝登录后不得调用。可保留用户指定日期，登录成功后再回到该日。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "date": {
+            "type": "string",
+            "description": "用户明确指定的YYYY-MM-DD日期"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "navigation_pending"
+            ]
+          }
+        }
+      },
+      "_meta": {
+        "ui": {
+          "pagePath": "/pages/auth/index"
+        }
+      }
+    }
+  ],
+  "components": []
+}

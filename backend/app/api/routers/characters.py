@@ -135,6 +135,7 @@ async def delete_character(
         media_keys.append(character.reference_image_key)
     await db.delete(character)
     await db.commit()
+    request.app.state.image_service.identity_cache.clear_character(current_user.id, character_id)
     for media_key in set(media_keys):
         request.app.state.storage.delete(media_key)
 

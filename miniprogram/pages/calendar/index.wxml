@@ -81,7 +81,8 @@
         <block wx:for="{{dayMemories}}" wx:key="id">
           <view class="memory-mini-card" bindtap="onOpenDiary" data-id="{{item.id}}">
             <view class="card-thumb-wrap">
-              <image class="card-thumb-img" src="{{item.image_url || '/assets/images/ui/card-sleep-cushion.png'}}" mode="aspectFill" />
+              <image class="card-thumb-img" src="{{coverPlaceholder}}" mode="aspectFill" />
+              <image wx:if="{{item.image_url && item.image_url !== coverPlaceholder}}" class="card-thumb-img card-thumb-remote" src="{{item.image_url}}" mode="aspectFill" data-id="{{item.id}}" data-source="{{item.image_url}}" binderror="onCoverError" />
             </view>
             <view class="card-info">
               <text class="card-title">{{item.title}}</text>

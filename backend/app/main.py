@@ -99,7 +99,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     app.state.redis = None
     app.state.arq_pool = None
     app.state.inline_tasks = set()
-    app.state.inline_job_semaphore = asyncio.Semaphore(2)
+    app.state.inline_job_semaphore = asyncio.Semaphore(app_settings.INLINE_JOB_CONCURRENCY)
     app.state.storage = StorageService(app_settings)
     app.state.storyboard_agent = StoryboardAgent(app_settings=app_settings)
     app.state.image_service = ImageGenService(app_settings=app_settings, storage=app.state.storage)
@@ -111,6 +111,12 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     app.state.pet_agent = PetCompanionAgent(app_settings=app_settings)
     from voonie.backend.app.services.diary_analyzer import DiaryAnalyzer
     app.state.diary_analyzer = DiaryAnalyzer(app_settings=app_settings)
+    from voonie.backend.app.providers.llm import get_llm_provider
+    from voonie.backend.app.services.transcript_polisher import TranscriptPolisher
+    app.state.transcript_polisher = TranscriptPolisher(
+        provider=get_llm_provider(app_settings)
+        if app_settings.DEEPSEEK_API_KEY or app_settings.OPENAI_API_KEY else None,
+    )
 
     wildcard_cors = "*" in app_settings.CORS_ORIGINS
     app.add_middleware(

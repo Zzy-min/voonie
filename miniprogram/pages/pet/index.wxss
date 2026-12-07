@@ -6,7 +6,9 @@
 .header-title, .header-sub { display: block; }
 .header-title { font-size: 30rpx; font-weight: 650; color: #3E3026; }
 .header-sub { margin-top: 2rpx; font-size: 21rpx; color: #7C6A5C; }
-.messages { flex: 1; width: 100%; min-height: 0; padding: 28rpx 32rpx 190rpx; box-sizing: border-box; }
+.messages { flex: 1; height: 0; width: 100%; min-height: 0; box-sizing: border-box; }
+.messages-inner { padding: 28rpx 32rpx 0; }
+.chat-bottom-space { height: 190rpx; }
 .day-label { margin-bottom: 30rpx; text-align: center; font-size: 21rpx; color: #A89789; }
 .message { display: flex; align-items: flex-end; margin-bottom: 24rpx; }
 .vonnie-message { gap: 12rpx; padding-right: 80rpx; }
@@ -26,6 +28,6 @@
 .voice-button image { width: 34rpx; height: 34rpx; }
 .chat-input { flex: 1; width: 0; min-width: 0; height: 72rpx; padding: 0 24rpx; border-radius: 20rpx; background: #F8F1E8; color: #3E3026; font-size: 27rpx; }
 .chat-placeholder { color: #A89789; }
-.send-button { width: 92rpx; height: 72rpx; flex: none; border-radius: 20rpx; background: #EEE3D5; color: #A89789; font-size: 25rpx; line-height: 72rpx; text-align: center; }
+.send-button { position: relative; overflow: hidden; width: 92rpx; min-width: 92rpx; max-width: 92rpx; height: 72rpx; flex: 0 0 92rpx; border-radius: 20rpx; background: #EEE3D5; color: #A89789; font-size: 25rpx; line-height: 72rpx; text-align: center; }
 .send-button.active { background: #E8A74C; color: #3E3026; }
 .message-retry { margin-top: 14rpx; font-size: 24rpx; color: #9D513A; text-decoration: underline; }

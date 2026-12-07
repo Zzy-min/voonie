@@ -48,6 +48,13 @@ Page({
     this.loadBookshelf();
   },
 
+  onBack() {
+    wx.navigateBack({
+      delta: 1,
+      fail: () => wx.switchTab({ url: "/pages/diary-home/index" }),
+    });
+  },
+
   async loadBookshelf() {
     const scope = getSessionScope();
     if (this.bookScope !== scope) { this.allDiaries = []; this.displayedDiaries = []; this.searchQuery = ""; this.setData({ books: [], selectedEmotion: "全部" }); }

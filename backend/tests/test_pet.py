@@ -100,7 +100,7 @@ def test_generic_mood_does_not_expose_diary_memory_context():
 
     assert "不应主动提到的日记" not in provider.last_prompt
     assert "本轮没有调用历史记忆" in provider.last_prompt
-    assert "20-60 个中文字符" in provider.last_prompt
+    assert "不按字数补话" in provider.last_prompt
     assert response.referenced_memories == []
 
 

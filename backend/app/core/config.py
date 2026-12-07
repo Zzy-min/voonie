@@ -1,6 +1,6 @@
 import json
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     IMAGE_CONTENT_REVIEW_ENABLED: bool = False
     WECHAT_CONTENT_REVIEW_ENABLED: bool = False
     ARQ_INLINE: bool = True
+    INLINE_JOB_CONCURRENCY: int = Field(default=2, ge=1, le=8)
     COMPAT_WAIT_SECONDS: float = 15.0
     TESTING: bool = False
     PRODUCTION: bool = False
@@ -82,22 +83,37 @@ class Settings(BaseSettings):
     }
 
     OPENAI_API_KEY: str = ""
+    ASR_PROVIDER: Literal["auto", "local", "openai", "dashscope"] = "auto"
+    DASHSCOPE_API_KEY: str = Field(default="", repr=False)
+    DASHSCOPE_WORKSPACE_ID: str = Field(default="", pattern=r"^[A-Za-z0-9_-]*$")
+    DASHSCOPE_ASR_MODEL: Literal["fun-asr-flash-2026-06-15"] = "fun-asr-flash-2026-06-15"
+    DASHSCOPE_ASR_VOCABULARY_ID: str = ""
+    DASHSCOPE_ASR_TIMEOUT_SECONDS: float = Field(default=90, ge=5, le=600)
+    DASHSCOPE_ASR_MAX_PENDING: int = Field(default=2, ge=1, le=8)
     ALLOW_MOCK_ASR: bool = False
     LOCAL_ASR_ENABLED: bool = True
     LOCAL_ASR_MODEL: str = "small"
     LOCAL_ASR_LANGUAGE: str = "zh"
     LOCAL_ASR_INITIAL_PROMPT: str = "以下是普通话生活日记，请使用简体中文准确转录。"
+    LOCAL_ASR_HOTWORDS: str = Field(default="", max_length=1000)
     LOCAL_ASR_DEVICE: str = "cpu"
     LOCAL_ASR_COMPUTE_TYPE: str = "int8"
+    LOCAL_ASR_CPU_THREADS: int = Field(default=1, ge=1, le=32)
+    LOCAL_ASR_MAX_PENDING: int = Field(default=2, ge=1, le=8)
     LOCAL_ASR_BEAM_SIZE: int = 5
     OPENAI_BASE_URL: str = "https://api.openai.com/v1"
     DEFAULT_LLM_MODEL: str = "gpt-4o-mini"
     DEFAULT_ASR_MODEL: str = "whisper-1"
     DEFAULT_IMAGE_MODEL: str = "dall-e-3"
+    IMAGE_PROVIDER: Literal["auto", "dashscope", "ark"] = "auto"
+    DASHSCOPE_IDENTITY_ENABLED: bool = False
+    DASHSCOPE_IMAGE_WORKSPACE_ID: str = Field(default="", pattern=r"^[A-Za-z0-9_-]*$")
+    DASHSCOPE_IMAGE_MODEL: Literal["qwen-image-2.1-turbo"] = "qwen-image-2.1-turbo"
     DEFAULT_EMBEDDING_MODEL: str = "text-embedding-3-small"
     ARK_API_KEY: str = ""
     ARK_BASE_URL: str = "https://ark.cn-beijing.volces.com/api/v3"
     ARK_IMAGE_MODEL: str = "doubao-seedream-4-0-250828"
+    ARK_IDENTITY_ENABLED: bool = False
     DEEPSEEK_API_KEY: str = ""
     DEEPSEEK_BASE_URL: str = "https://api.deepseek.com/v1"
     DEEPSEEK_MODEL: str = "deepseek-chat"
@@ -136,6 +152,12 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_secrets(self):
+        if (self.DASHSCOPE_IDENTITY_ENABLED or self.ARK_IDENTITY_ENABLED) and not self.ARQ_INLINE:
+            raise ValueError("Process-local identity cache requires inline job execution")
+        if self.IMAGE_PROVIDER == "dashscope" and not self.DASHSCOPE_API_KEY:
+            raise ValueError("DashScope image generation requires its API key")
+        if (self.IMAGE_PROVIDER == "ark" or self.ARK_IDENTITY_ENABLED) and not self.ARK_API_KEY:
+            raise ValueError("Ark image generation requires its API key")
         if self.CONTENT_REVIEW_ENABLED and not (self.OPENAI_API_KEY or self.WECHAT_CONTENT_REVIEW_ENABLED):
             raise ValueError("A content review provider is required when content review is enabled")
         if self.WECHAT_CONTENT_REVIEW_ENABLED and not self.CONTENT_REVIEW_ENABLED:
@@ -149,7 +171,12 @@ class Settings(BaseSettings):
                 raise ValueError("JWT_SECRET must be a unique value of at least 32 characters in production")
             if not self.COOKIE_SECURE:
                 raise ValueError("COOKIE_SECURE must be enabled in production")
-            if not self.OPENAI_API_KEY and not self.LOCAL_ASR_ENABLED:
+            real_asr = (
+                (self.ASR_PROVIDER == "dashscope" and bool(self.DASHSCOPE_API_KEY))
+                or (self.ASR_PROVIDER in {"auto", "openai"} and bool(self.OPENAI_API_KEY))
+                or (self.ASR_PROVIDER in {"auto", "local"} and self.LOCAL_ASR_ENABLED)
+            )
+            if not real_asr:
                 raise ValueError("A real ASR provider is required in production; mock providers are not allowed")
         return self
 

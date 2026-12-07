@@ -350,6 +350,12 @@ async def regenerate_panel(
         None,
     )
     identity_reference = Path(identity_panel.image_key).read_bytes() if identity_panel else None
+    if getattr(request.app.state.image_service.provider, "scene_prompt_required", False):
+        source_data = dict(job.request_json or {})
+        style = custom_style or source_data.get("custom_style") or request.app.state.settings.STYLE_PRESETS[character.style_preset]
+        identity_reference = await request.app.state.image_service.independent_identity(
+            current_user.id, character, snapshot.get("bible"), style, source_data,
+        )
 
     image_path, prompt = await request.app.state.image_service.generate_panel_image(
         storyboard_panel,
@@ -405,7 +411,7 @@ async def regenerate_panel(
         "panels": [panel.model_dump(mode="json") for panel in storyboard.panels],
         "composite_comic_url": None,
         "companion_note": storyboard.companion_note,
-        "raw_transcript": job.request_json.get("text", "") if job.request_json else "",
+        "raw_transcript": job.request_json.get("raw_transcript", job.request_json.get("text", "")) if job.request_json else "",
         "created_at": previous_result.get("created_at") or normalized_created_at(None, job.created_at),
     }
     await db.commit()

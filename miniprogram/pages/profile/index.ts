@@ -42,7 +42,19 @@ Page({
     this.loadUserData();
   },
 
-  async loadUserData() {
+  userDataPending: null as { scope: string; promise: Promise<void> } | null,
+
+  loadUserData(): Promise<void> {
+    const scope = getSessionScope();
+    if (this.userDataPending?.scope === scope) return this.userDataPending.promise;
+    const promise = this.refreshUserData().finally(() => {
+      if (this.userDataPending?.promise === promise) this.userDataPending = null;
+    });
+    this.userDataPending = { scope, promise };
+    return promise;
+  },
+
+  async refreshUserData() {
     const scope = getSessionScope();
     const loggedIn = Boolean(getAccessToken());
     this.setData({ loggedIn });
@@ -52,7 +64,8 @@ Page({
       this.setData({ nickname: "游客", companionDays: 0, diaryCount: 0, comicCount: 0, voiceDays: 0 });
       return;
     }
-    try {
+    await Promise.all([
+    (async () => { try {
       const user = await getCurrentUser();
       if (scope !== getSessionScope()) return;
       if (user) {
@@ -72,9 +85,9 @@ Page({
       }
     } catch (e) {
       console.warn("Load user profile failed:", e);
-    }
+    } })(),
 
-    try {
+    (async () => { try {
       const diaries = await listDiaries();
       if (scope !== getSessionScope()) return;
       const safeDiaries = Array.isArray(diaries) ? diaries : [];
@@ -94,15 +107,16 @@ Page({
       });
     } catch (e) {
       console.warn("Load diary statistics failed:", e);
-    }
+    } })(),
 
-    try {
+    (async () => { try {
       const preferences = await getPreferences();
       if (scope !== getSessionScope()) return;
       this.setData({ memoryOptIn: preferences.memory_opt_in });
     } catch (e) {
       console.warn("Load memory preference failed:", e);
-    }
+    } })(),
+    ]);
   },
 
   diaryDateKey(iso: string, timezone: string): string {

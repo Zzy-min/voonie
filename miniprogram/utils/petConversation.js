@@ -1,9 +1,11 @@
+const { normalizeChatInput } = require("./chatInput");
 const stores = new Set();
 function notifySessionChanged() { stores.forEach((store) => store.sync()); }
 function createConversationStore(storage, getScope, sender) {
   let scope = "", messages = [], pending = false, revision = 0;
   const listeners = new Set();
-  const snapshot = () => ({ messages: messages.map((item) => ({ ...item })), loading: pending });
+  // Render old face labels without rewriting the user's stored original text.
+  const snapshot = () => ({ messages: messages.map((item) => ({ ...item, content: normalizeChatInput(item.content).inputValue })), loading: pending });
   const emit = () => listeners.forEach((listener) => listener(snapshot()));
   const save = () => {
     if (!scope) return;
@@ -33,11 +35,11 @@ function createConversationStore(storage, getScope, sender) {
       if (pending) return;
       const retry = retryId && messages.find((item) => item.id === retryId && item.role === "user" && item.status === "failed");
       if (retryId && !retry) return;
-      const content = (retry ? retry.content : text || "").trim();
+      const content = normalizeChatInput(retry ? retry.content : text || "").inputValue.trim();
       if (!content) return;
       const preceding = retry ? messages.slice(0, messages.indexOf(retry)) : messages;
       const history = preceding.filter((item) => item.status === "sent" && item.id !== retryId).slice(-20)
-        .map((item) => ({ role: item.role === "pet" ? "assistant" : "user", content: item.content }));
+        .map((item) => ({ role: item.role === "pet" ? "assistant" : "user", content: normalizeChatInput(item.content).inputValue }));
       const message = retry || { id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, role: "user", content };
       message.status = "pending"; message.error = "";
       if (!retry) messages.push(message);
@@ -47,7 +49,7 @@ function createConversationStore(storage, getScope, sender) {
         const result = await sender(content, { ...options, history });
         store.sync();
         if (owner !== scope || version !== revision) return;
-        if (!result || !result.reply) throw new Error("回复暂时未完成，请重试");
+        if (!result || typeof result.reply !== "string" || !result.reply.trim()) throw new Error("回复暂时未完成，请重试");
         message.status = "sent";
         messages.splice(messages.indexOf(message) + 1, 0, { id: `pet-${message.id}`, role: "pet", content: result.reply, status: "sent" });
       } catch (error) {

@@ -1,0 +1,102 @@
+{
+  "pages": [
+    "pages/index/index",
+    "pages/diary-home/index",
+    "pages/calendar/index",
+    "pages/pet/index",
+    "pages/bookshelf/index",
+    "pages/profile/index",
+    "pages/auth/index",
+    "pages/generation/index",
+    "pages/diary/index",
+    "pages/diary-edit/index",
+    "pages/record/index",
+    "pages/characters/index",
+    "pages/account-security/index",
+    "pages/feedback/index",
+    "pages/legal/index"
+  ],
+  "window": {
+    "backgroundTextStyle": "dark",
+    "navigationBarBackgroundColor": "#FAF7F0",
+    "navigationBarTitleText": "Voling 日记",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#FAF7F0"
+  },
+  "networkTimeout": {
+    "request": 25000,
+    "connectSocket": 25000,
+    "uploadFile": 95000,
+    "downloadFile": 25000
+  },
+  "tabBar": {
+    "custom": true,
+    "color": "#7A6F64",
+    "selectedColor": "#D9845B",
+    "backgroundColor": "#FAF7F0",
+    "borderStyle": "white",
+    "list": [
+      {
+        "pagePath": "pages/index/index",
+        "text": "首页"
+      },
+      {
+        "pagePath": "pages/diary-home/index",
+        "text": "日记"
+      },
+      {
+        "pagePath": "pages/pet/index",
+        "text": "萌宠"
+      },
+      {
+        "pagePath": "pages/profile/index",
+        "text": "我的"
+      }
+    ]
+  },
+  "permission": {
+    "scope.record": {
+      "desc": "Voling 日记需要使用麦克风，将你说给 Vonnie 的内容整理成日记"
+    },
+    "scope.writePhotosAlbum": {
+      "desc": "Voling 日记需要访问相册，以保存你的日记与绘本"
+    },
+    "scope.camera": {
+      "desc": "仅在你主动拍摄参考图或反馈截图时使用摄像头"
+    }
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json",
+  "subPackages": [
+    {
+      "root": "skills",
+      "pages": [],
+      "independent": true
+    }
+  ],
+  "agent": {
+    "skills": [
+      {
+        "name": "diary-review",
+        "description": "打开当前用户指定日期的日记与心情记录；不向AI返回日记内容",
+        "path": "skills/diary-review"
+      },
+      {
+        "name": "mood-records",
+        "description": "打开当前用户心情记录所在的日历页；不推断情绪或提供医疗建议",
+        "path": "skills/mood-records"
+      },
+      {
+        "name": "diary-writing",
+        "description": "填写个人日记草稿并进入创建流程；用户在小程序中核对、保存或生成",
+        "path": "skills/diary-writing"
+      },
+      {
+        "name": "voling-pages",
+        "description": "浏览本人日记列表与书架、萌宠状态、个人资料和日记角色，均为页面入口",
+        "path": "skills/voling-pages"
+      }
+    ],
+    "pageMetadata": "page-meta.json"
+  }
+}

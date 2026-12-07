@@ -42,7 +42,7 @@
       <text class="transcript-label">{{draftText ? '你写下的内容' : '今天想记下的话'}}</text>
       <textarea
         class="transcript-textarea"
-        value="{{draftText}}"
+        value="{{isUploading ? '' : draftText}}"
         placeholder="这里会显示你说的话，也可以直接写。"
         maxlength="20000"
         auto-height

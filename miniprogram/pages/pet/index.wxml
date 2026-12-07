@@ -6,7 +6,8 @@
     </view>
   </view>
 
-  <scroll-view class="messages" scroll-y scroll-into-view="{{scrollEndId}}" scroll-with-animation>
+  <scroll-view class="messages" scroll-y scroll-into-view="{{scrollEndId}}" scroll-with-animation="{{!loading}}">
+    <view class="messages-inner">
     <view class="day-label">{{dateLabel}}</view>
     <view class="message vonnie-message">
       <image class="message-avatar" src="/assets/images/voonie/voonie-avatar.png" mode="aspectFill" />
@@ -18,7 +19,9 @@
       <view class="message vonnie-message" wx:else><image class="message-avatar" src="/assets/images/voonie/voonie-avatar.png" mode="aspectFill" /><view class="bubble vonnie-bubble"><text>{{item.content}}</text></view></view>
     </block>
     <view wx:if="{{loading}}" class="message vonnie-message"><image class="message-avatar" src="/assets/images/voonie/voonie-avatar.png" mode="aspectFill" /><view class="bubble vonnie-bubble thinking"><text>Vonnie 正在想你说的话…</text></view></view>
-    <view id="chat-bottom" style="height:1px;" />
+    <view class="chat-bottom-space" />
+    <view id="{{bottomAnchorId}}" style="height:1px;" />
+    </view>
   </scroll-view>
 
   <view class="composer-wrap {{keyboardHeight > 0 ? 'keyboard-open' : ''}}" style="{{composerStyle}}">
@@ -30,10 +33,15 @@
         <view class="quick-chip" bindtap="onClearChat">清空聊天</view>
       </view>
     </scroll-view>
-    <view class="composer">
+    <form bindsubmit="onSend">
+      <view class="composer">
       <view class="voice-button" bindtap="onChipWriteDiary" aria-role="button" aria-label="语音记录"><image src="/assets/icons/icon-mic.svg" mode="aspectFit" /></view>
-      <input class="chat-input" placeholder="说点什么…" placeholder-class="chat-placeholder" value="{{inputValue}}" bindinput="onInput" bindconfirm="onSend" bindkeyboardheightchange="onKeyboardHeightChange" bindblur="onInputBlur" confirm-type="send" adjust-position="{{false}}" cursor-spacing="12" />
-      <view class="send-button {{inputValue && !loading ? 'active' : ''}}" bindtap="onSend" aria-role="button">发送</view>
-    </view>
+      <input class="chat-input" name="message" placeholder="说点什么…" placeholder-class="chat-placeholder" value="{{inputValue}}" cursor="{{inputCursor}}" maxlength="4000" bindinput="onInput" bindfocus="onInputFocus" bindconfirm="onSend" bindkeyboardheightchange="onKeyboardHeightChange" bindblur="onInputBlur" confirm-type="send" adjust-position="{{false}}" cursor-spacing="12" />
+      <view class="send-button {{inputValue && !loading ? 'active' : ''}}">
+        <text>发送</text>
+        <button form-type="submit" size="mini" aria-label="发送消息" style="position:absolute;left:0;top:0;width:100%;height:100%;min-width:0;max-width:100%;margin:0;padding:0;opacity:0;"></button>
+      </view>
+      </view>
+    </form>
   </view>
 </view>

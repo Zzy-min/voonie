@@ -1,0 +1,39 @@
+{
+  "pages": [
+    {
+      "path": "pages/calendar/index",
+      "name": "回忆日历",
+      "description": "在小程序内查看当前账号指定日期的日记和心情记录。仅提供页面入口，不向 AI 返回日记正文，不代表已找到记录。"
+    },
+    {
+      "path": "pages/auth/index",
+      "name": "登录",
+      "description": "用户自行阅读协议并选择是否登录，登录完成后返回目标页面；不自动授权"
+    },
+    {
+      "path": "pages/record/index",
+      "name": "写日记",
+      "description": "填写文字或录音记录日常经历，核对后可保存、整理生成日记；生成须用户亲自确认"
+    },
+    {
+      "path": "pages/bookshelf/index",
+      "name": "日记列表与绘本书架",
+      "description": "查看本人已记录的日记列表，按标题搜索并浏览绘本"
+    },
+    {
+      "path": "pages/pet/index",
+      "name": "Vonnie 萌宠",
+      "description": "查看宠物状态并进行情绪陪伴互动"
+    },
+    {
+      "path": "pages/profile/index",
+      "name": "个人中心",
+      "description": "查看个人资料与设置入口"
+    },
+    {
+      "path": "pages/characters/index",
+      "name": "日记角色",
+      "description": "查看可选日记角色与形象"
+    }
+  ]
+}

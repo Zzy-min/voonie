@@ -32,14 +32,36 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 14rpx;
 }
 
+.bookshelf-header .nav-back-btn {
+  flex: 0 0 68rpx;
+  min-width: 0;
+  max-width: 68rpx;
+  width: 68rpx;
+  height: 68rpx;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1rpx solid #E8DFD3;
+  background: #FFFFFF;
+}
+.nav-back-btn::after { border: none; }
+.back-icon-svg { width: 34rpx; height: 34rpx; }
+
 .page-title-box {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
 
 .page-title {
+  white-space: nowrap;
   font-size: 36rpx;
   font-weight: bold;
   color: #3D332A;
@@ -49,9 +71,13 @@
   font-size: 22rpx;
   color: #7A6F64;
   margin-top: 4rpx;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .search-btn {
+  flex: none;
   width: 68rpx;
   height: 68rpx;
   border-radius: 50%;

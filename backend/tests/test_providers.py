@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import importlib.util
 import io
+import threading
 import uuid
 from pathlib import Path
 
@@ -95,6 +96,104 @@ def test_local_whisper_provider_returns_real_model_segments():
     transcript = run(provider.transcribe(b"RIFF-real-audio", "voice.wav"))
 
     assert transcript == "今天不是很开心，下午三点见到了小王。"
+
+
+def test_local_whisper_hotwords_are_optional_bounded_context():
+    from types import SimpleNamespace
+    prompts = []
+
+    class Model:
+        def transcribe(self, audio, **kwargs):
+            prompts.append(kwargs["initial_prompt"])
+            return iter([SimpleNamespace(text="测试。")]), None
+
+    provider = LocalWhisperASRProvider(Settings(LOCAL_ASR_HOTWORDS="Voling，软件安全, 日记"),
+        model_loader=Model, text_simplifier=lambda text: text)
+    assert run(provider.transcribe(b"audio", "voice.wav")) == "测试。"
+    assert "Voling、软件安全、日记" in prompts[0]
+
+
+def test_local_asr_bounds_pending_work_and_keeps_slot_until_cancelled_work_finishes():
+    from types import SimpleNamespace
+    from voonie.backend.app.core.exceptions import ApiError
+
+    started, release = threading.Event(), threading.Event()
+
+    class BlockingModel:
+        def transcribe(self, audio, **kwargs):
+            started.set()
+            assert release.wait(5)
+            return iter([SimpleNamespace(text="测试录音。")]), None
+
+    async def scenario():
+        provider = LocalWhisperASRProvider(
+            Settings(LOCAL_ASR_MAX_PENDING=1),
+            model_loader=BlockingModel,
+            text_simplifier=lambda text: text,
+        )
+        first = asyncio.create_task(provider.transcribe(b"audio", "voice.wav"))
+        try:
+            assert await asyncio.to_thread(started.wait, 2)
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            with pytest.raises(ApiError) as error:
+                await provider.transcribe(b"second", "voice.wav")
+            assert error.value.status_code == 503
+            assert error.value.code == "asr_busy"
+        finally:
+            release.set()
+
+    run(scenario())
+
+
+def test_local_asr_limits_native_threads(monkeypatch):
+    from types import SimpleNamespace
+    calls = []
+    import sys
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(
+        WhisperModel=lambda *args, **kwargs: calls.append(kwargs) or object()
+    ))
+    provider = LocalWhisperASRProvider(
+        Settings(LOCAL_ASR_CPU_THREADS=1), text_simplifier=lambda text: text,
+    )
+    provider._load_model()
+    assert calls[0]["cpu_threads"] == 1
+    assert calls[0]["num_workers"] == 1
+
+
+def test_cancelling_queued_asr_keeps_queue_bounded():
+    from types import SimpleNamespace
+    from voonie.backend.app.core.exceptions import ApiError
+    started, release = threading.Event(), threading.Event()
+
+    class BlockingModel:
+        def transcribe(self, audio, **kwargs):
+            started.set()
+            assert release.wait(5)
+            return iter([SimpleNamespace(text="测试。")]), None
+
+    async def scenario():
+        provider = LocalWhisperASRProvider(Settings(LOCAL_ASR_MAX_PENDING=2),
+            model_loader=BlockingModel, text_simplifier=lambda text: text)
+        first = asyncio.create_task(provider.transcribe(b"first", "voice.wav"))
+        try:
+            assert await asyncio.to_thread(started.wait, 2)
+            queued = asyncio.create_task(provider.transcribe(b"queued", "voice.wav"))
+            await asyncio.sleep(0)
+            queued.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await queued
+            with pytest.raises(ApiError):
+                await provider.transcribe(b"extra", "voice.wav")
+        finally:
+            release.set()
+            assert await first == "测试。"
+            # Let the shielded queued operation settle before closing the loop.
+            await asyncio.sleep(0.05)
+
+    run(scenario())
 
 
 def test_ark_image_and_deepseek_pet_factories_are_independent():

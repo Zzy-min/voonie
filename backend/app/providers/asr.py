@@ -2,13 +2,16 @@ import asyncio
 import hashlib
 import importlib.util
 import io
+import re
 import threading
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Protocol
 
 import httpx
 
 from voonie.backend.app.core.config import Settings
+from voonie.backend.app.core.exceptions import ApiError
 from voonie.backend.app.providers._http import request_with_retry
 
 
@@ -48,6 +51,8 @@ class LocalWhisperASRProvider:
         self._text_simplifier = text_simplifier or self._load_text_simplifier()
         self._model_lock = threading.Lock()
         self._transcribe_lock = threading.Lock()
+        self._slots = threading.BoundedSemaphore(settings.LOCAL_ASR_MAX_PENDING)
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="voling-asr")
 
     @staticmethod
     def _load_text_simplifier() -> Callable[[str], str]:
@@ -62,6 +67,8 @@ class LocalWhisperASRProvider:
             self.settings.LOCAL_ASR_MODEL,
             device=self.settings.LOCAL_ASR_DEVICE,
             compute_type=self.settings.LOCAL_ASR_COMPUTE_TYPE,
+            cpu_threads=self.settings.LOCAL_ASR_CPU_THREADS,
+            num_workers=1,
         )
 
     def _get_model(self):
@@ -72,6 +79,10 @@ class LocalWhisperASRProvider:
         return self._model
 
     def _transcribe_sync(self, audio: bytes) -> str:
+        words = [word.strip() for word in re.split(r"[,，\n]", self.settings.LOCAL_ASR_HOTWORDS) if word.strip()][:25]
+        prompt = self.settings.LOCAL_ASR_INITIAL_PROMPT
+        if words:
+            prompt += "\n可能出现的词汇（仅在音频确实提及时使用）：" + "、".join(words)
         with self._transcribe_lock:
             segments, _ = self._get_model().transcribe(
                 io.BytesIO(audio),
@@ -79,7 +90,7 @@ class LocalWhisperASRProvider:
                 beam_size=self.settings.LOCAL_ASR_BEAM_SIZE,
                 vad_filter=True,
                 condition_on_previous_text=True,
-                initial_prompt=self.settings.LOCAL_ASR_INITIAL_PROMPT,
+                initial_prompt=prompt,
             )
             transcript = "".join(segment.text.strip() for segment in segments).strip()
         if not transcript:
@@ -88,7 +99,17 @@ class LocalWhisperASRProvider:
         return simplified.translate(str.maketrans({",": "，", "﹐": "，", "﹒": "。"}))
 
     async def transcribe(self, audio: bytes, filename: str) -> str:
-        return await asyncio.to_thread(self._transcribe_sync, audio)
+        if not self._slots.acquire(blocking=False):
+            raise ApiError(503, "asr_busy", "语音识别正忙，请稍后重试", headers={"Retry-After": "3"})
+        try:
+            future = self._executor.submit(self._transcribe_sync, audio)
+        except BaseException:
+            self._slots.release()
+            raise
+        # A cancelled HTTP request cannot stop native inference. Keep its slot
+        # until the concurrent future actually finishes (or is cancelled queued).
+        future.add_done_callback(lambda _future: self._slots.release())
+        return await asyncio.shield(asyncio.wrap_future(future))
 
 
 class OpenAIASRProvider:
@@ -120,9 +141,16 @@ class OpenAIASRProvider:
 
 
 def get_asr_provider(settings: Settings, client: httpx.AsyncClient | None = None) -> ASRProvider:
-    if settings.OPENAI_API_KEY:
+    if settings.ASR_PROVIDER == "dashscope":
+        if not settings.DASHSCOPE_API_KEY:
+            return UnavailableASRProvider()
+        from voonie.backend.app.providers.dashscope_asr import DashScopeASRProvider
+        return DashScopeASRProvider(settings, client)
+    if settings.ASR_PROVIDER == "openai" and not settings.OPENAI_API_KEY:
+        return UnavailableASRProvider()
+    if settings.OPENAI_API_KEY and settings.ASR_PROVIDER in {"auto", "openai"}:
         return OpenAIASRProvider(settings, client)
-    if settings.LOCAL_ASR_ENABLED:
+    if settings.LOCAL_ASR_ENABLED and settings.ASR_PROVIDER in {"auto", "local"}:
         if (
             importlib.util.find_spec("faster_whisper") is not None
             and importlib.util.find_spec("opencc") is not None

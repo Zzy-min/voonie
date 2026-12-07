@@ -1,0 +1,37 @@
+{
+  "taskId": "aud_wxc57365e385acdbb2_kk917zqv",
+  "previousTaskId": "aud_wxc57365e385acdbb2_qyiefvv0",
+  "bestScoreTaskId": "aud_wxc57365e385acdbb2_qyiefvv0",
+  "version": "1.0.5",
+  "buildDir": "built-miniprogram-coverage-v3-20261113",
+  "intentFile": "voling-ai-self-test-coverage-20261113.json",
+  "reportHtml": "eval-report-20261113-coverage-v3.html",
+  "reportJson": "eval-report-20261113-coverage-v3.json",
+  "evalSource": "self",
+  "executionTarget": "simulator",
+  "skillsEvaluated": [
+    "diary-review",
+    "mood-records",
+    "diary-writing",
+    "voling-pages"
+  ],
+  "counts": {
+    "adopted": 25,
+    "executed": 25,
+    "passed": 21,
+    "failed": 4,
+    "excluded": 0
+  },
+  "scores": {
+    "overall": 0.9035000000000001,
+    "passRate": 0.88,
+    "interaction": 0.976,
+    "mcpCoverage": 1.0,
+    "scenarioCoverage": 0.899
+  },
+  "notes": [
+    "All 21 automated cases (caseIdx 4-24, including caseIdx 14 openPetCompanion) passed 100% (score 1.0) after adding the Vonnie pet status card to pages/pet/index.",
+    "Manual unregistered cases caseIdx 0, 2, 3 passed service delivery checks (3/3 or 4/4) but hit platform-side unregistered_admission EVAL_ERROR, bringing overall score from 94 (qyiefvv0) to 90 (kk917zqv).",
+    "Unit tests: 34/34 passed."
+  ]
+}

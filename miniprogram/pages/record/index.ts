@@ -2,6 +2,8 @@
 import { recorderInstance } from "../../utils/recorder";
 import {
   uploadVoiceFile,
+  polishTranscript,
+  confirmVoiceEntry,
   createTextEntry,
   createComicJob,
   uploadDiaryReference,
@@ -16,6 +18,7 @@ import {
 } from "../../utils/api";
 import { getNavInfo } from "../../utils/nav";
 import { readDiaryDraft, writeDiaryDraft } from "../../utils/draftStorage";
+import { paragraphizeTranscript } from "../../utils/transcriptLayout";
 import { createPool } from "../../utils/asyncPool";
 import { normalizeReferences, paragraphAnchor } from "../../utils/referenceDraft";
 import { enableHomeShareMenu, homeShareHandlers } from "../../utils/homeShare";
@@ -44,6 +47,12 @@ Page({
     isUploading: false,
     uploadFailed: false,
     draftText: "",
+    rawTranscript: "",
+    proposedText: "",
+    polishStatus: "idle",
+    polishMessage: "",
+    polishChanges: [] as Array<{ before: string; after: string }>,
+    showOriginal: false,
     transcribedEntryId: "",
     textSubmitting: false,
     draftStorageFailed: false,
@@ -63,6 +72,12 @@ Page({
   deferUpload: false,
   pendingDraftPrompted: false,
   missingReferencePrompted: false,
+  polishRequestId: 0,
+  editRevision: 0,
+  proposalRevision: -1,
+  proposalKey: "",
+  proposalSource: "",
+  draftOwnerKey: "",
 
   onLoad() {
     enableHomeShareMenu();
@@ -130,6 +145,7 @@ Page({
 
   onUnload() {
     this.pageActive = false;
+    this.polishRequestId++;
     this.stopWave();
     if (this.data.isRecording || this.data.isStarting) {
       this.deferUpload = true;
@@ -237,6 +253,8 @@ Page({
 
   async startRecording() {
     if (!this.pageActive || this.data.isRecording || this.data.isStarting) return;
+    this.polishRequestId++;
+    this.setData({ polishStatus: "idle", proposedText: "", polishChanges: [], polishMessage: "" });
     this.discardNextStop = false;
     this.setData({ isStarting: true, uploadFailed: false, draftLocalId: ensureIdempotencyKey() });
     try {
@@ -310,12 +328,15 @@ Page({
   },
 
   onDraftTextInput(e: WechatMiniprogram.Input) {
+    if (this.draftOwnerKey && this.draftOwnerKey !== diaryDraftKey()) { this.restoreAudioDraft(); return; }
+    this.editRevision++;
     const draftText = e.detail.value;
-    this.setData({ draftText });
+    this.setData({ draftText, proposedText: "", polishChanges: [] });
     const key = diaryDraftKey();
     const current = readDiaryDraft(key);
     const saved = writeDiaryDraft(key, Object.assign({}, current, {
       text: draftText,
+      polishProposal: null,
       status: "text-draft",
       updatedAt: Date.now(),
     }));
@@ -327,7 +348,70 @@ Page({
     }
   },
 
+  async onPolishTranscript(duringUpload = false) {
+    if (this.data.polishStatus === "running" || this.data.isRecording || (this.data.isUploading && !duringUpload) || this.data.textSubmitting) return;
+    const key = diaryDraftKey(), source = this.data.draftText;
+    const draft = readDiaryDraft(key), entryId = draft.entryId || this.data.transcribedEntryId;
+    if (!source.trim() || !entryId) return;
+    const requestId = ++this.polishRequestId, revision = this.editRevision;
+    this.setData({ polishStatus: "running", polishMessage: "正在校对，仍可继续编辑…", proposedText: "", polishChanges: [] });
+    const currentRequest = () => this.pageActive && key === diaryDraftKey() && requestId === this.polishRequestId
+      && readDiaryDraft(key).entryId === entryId && readDiaryDraft(key).localId === draft.localId;
+    try {
+      const result = await polishTranscript(entryId, source);
+      if (!currentRequest()) return;
+      if (revision !== this.editRevision || source !== this.data.draftText) {
+        this.setData({ polishStatus: "idle", polishMessage: "你已修改文字，保留你的编辑；可重新整理。" });
+        return;
+      }
+      if (result.original_text !== source) throw new Error("校对内容已变化，请重试");
+      if (result.mode === "fallback") throw new Error(result.warnings[0] || "整理未完成，原文已保留");
+      result.text = paragraphizeTranscript(result.text);
+      const latest = readDiaryDraft(key);
+      const saved = writeDiaryDraft(key, { ...latest, polishProposal: result, updatedAt: Date.now() });
+      if (!saved) throw new Error("整理结果保存失败，原文已保留，请检查存储空间");
+      this.proposalRevision = revision; this.proposalKey = key; this.proposalSource = source;
+      this.setData({ polishStatus: "done", polishChanges: result.changes,
+        proposedText: result.text !== source ? result.text : "",
+        polishMessage: result.mode === "basic" ? "已完成基础格式整理；语义纠错尚未启用。" : "已生成校对建议，请核对后应用。" });
+      if (result.text !== source) this.onAcceptPolish(duringUpload);
+    } catch (error: any) {
+      if (currentRequest()) this.setData({ polishStatus: "failed", polishMessage: error?.message || "整理失败，原文已保留，可重试。" });
+    } finally {
+      if (this.pageActive && requestId === this.polishRequestId && this.data.polishStatus === "running") {
+        this.setData({ polishStatus: "idle" });
+      }
+    }
+  },
+
+  onAcceptPolish(duringUpload = false) {
+    if (!this.data.proposedText || this.data.textSubmitting || this.data.isRecording || (this.data.isUploading && !duringUpload)
+      || this.proposalKey !== diaryDraftKey() || this.proposalRevision !== this.editRevision
+      || this.proposalSource !== this.data.draftText) return;
+    const draft = readDiaryDraft(this.proposalKey), text = this.data.proposedText;
+    if (draft.text !== this.proposalSource) return;
+    if (!writeDiaryDraft(this.proposalKey, { ...draft, text, polishProposal: null,
+      polishHistory: { original: this.proposalSource, text, changes: this.data.polishChanges },
+      status: "text-draft", updatedAt: Date.now() })) {
+      this.setData({ polishStatus: "failed", polishMessage: "保存失败，未应用建议；请检查存储空间。" }); return;
+    }
+    this.editRevision++;
+    this.setData({ draftText: text, proposedText: "", polishMessage: draft.polishProposal?.mode === "basic"
+      ? "基础格式已保存；语义纠错尚未启用，可继续编辑。" : "整理结果已保存，可继续编辑或查看原文。" });
+  },
+
+  onToggleOriginal() { this.setData({ showOriginal: !this.data.showOriginal }); },
+
+  onRestoreTranscript() {
+    if (this.draftOwnerKey && this.draftOwnerKey !== diaryDraftKey()) { this.restoreAudioDraft(); return; }
+    if (!this.data.rawTranscript || this.data.isUploading || this.data.isRecording || this.data.textSubmitting) return;
+    // Restoration is a user edit and invalidates any outstanding cleanup result.
+    this.onDraftTextInput({ detail: { value: this.data.rawTranscript } } as WechatMiniprogram.Input);
+    this.setData({ polishMessage: "已恢复识别原文。" });
+  },
+
   async onSubmitText() {
+    if (this.draftOwnerKey && this.draftOwnerKey !== diaryDraftKey()) { this.restoreAudioDraft(); return; }
     if (this.data.textSubmitting || this.data.isUploading || this.data.choosingReference) return;
     const text = (this.data.draftText || "").trim();
     if (text.length < 2 || this.data.textSubmitting || this.data.isUploading) {
@@ -335,6 +419,8 @@ Page({
       return;
     }
     this.setData({ textSubmitting: true });
+    this.polishRequestId++;
+    this.setData({ polishStatus: "idle", proposedText: "", polishChanges: [] });
     try {
       const original = readDiaryDraft(diaryDraftKey());
       const currentSnapshot = JSON.stringify({ text, ids: this.data.references.map((ref) => ref.id), style: this.data.stylePreset, aspect: this.data.aspectRatio, character: getActiveCharacterId() });
@@ -348,10 +434,15 @@ Page({
       if (!await this.canGenerateDiary()) { this.setData({ textSubmitting: false }); return; }
       const savedDraft = readDiaryDraft(diaryDraftKey());
       const scopeKey = diaryDraftKey();
-      const knownText = savedDraft.confirmedText || (savedDraft.entryId ? savedDraft.text : "");
-      const localId = savedDraft.localId && (text === knownText || text === savedDraft.pendingText) ? savedDraft.localId : ensureIdempotencyKey();
+      const knownText = savedDraft.confirmedText || savedDraft.entryText || (savedDraft.entryId ? savedDraft.text : "");
+      const reusableVoice = savedDraft.rawTranscript && savedDraft.entryId && !savedDraft.jobId;
+      const localId = reusableVoice ? savedDraft.localId : savedDraft.localId && (text === knownText || text === savedDraft.pendingText) ? savedDraft.localId : ensureIdempotencyKey();
       if (!writeDiaryDraft(scopeKey, { ...savedDraft, localId, pendingText: text })) throw new Error("草稿保存失败，请检查存储空间");
       let entryId = text === knownText ? (savedDraft.entryId || this.data.transcribedEntryId) : "";
+      if (reusableVoice) {
+        await confirmVoiceEntry(savedDraft.entryId, text);
+        entryId = savedDraft.entryId;
+      }
       if (!entryId) {
         const metadata = this.getEntryMetadata();
         const entry = await createTextEntry(text, metadata.entryDate, metadata.timezone, localId);
@@ -389,8 +480,9 @@ Page({
       if (scopeKey !== diaryDraftKey()) throw new Error("账号已切换");
       const ids = references.map((item) => item.id);
       const characterId = getActiveCharacterId();
-      const jobKey = `${localId}-comic-${ids.join("-")}-${this.data.stylePreset}-${this.data.aspectRatio}-${characterId}`;
       const pendingDraft = readDiaryDraft(scopeKey);
+      const jobKey = pendingDraft.comicIdempotencyKey && pendingDraft.comicRequestSnapshot === JSON.stringify({ text, ids, style: this.data.stylePreset, aspect: this.data.aspectRatio, character: characterId })
+        ? pendingDraft.comicIdempotencyKey : `${ensureIdempotencyKey()}-comic`;
       const snapshot = JSON.stringify({ text, ids, style: this.data.stylePreset, aspect: this.data.aspectRatio, character: characterId });
       if (!writeDiaryDraft(scopeKey, { ...pendingDraft, comicIdempotencyKey: jobKey, comicRequestSnapshot: snapshot, stylePreset: this.data.stylePreset, aspectRatio: this.data.aspectRatio })) throw new Error("草稿保存失败，请重试");
       // Replaying this exact key recovers a queued job after an ambiguous network timeout.
@@ -518,11 +610,13 @@ Page({
 
   async handleRecordFinished(filePath: string, localId: string) {
     if (this.data.isUploading) return;
-    if (!await this.canGenerateDiary()) return;
+    // The upload endpoint authenticates this request; its 401 handler refreshes
+    // expired credentials. Do not serialize two profile reads before uploading.
     this.setData({ isUploading: true, uploadFailed: false });
+    const ownerKey = diaryDraftKey();
 
     try {
-      const savedDraft = readDiaryDraft(diaryDraftKey());
+      const savedDraft = readDiaryDraft(ownerKey);
       const uploadMetadata = {
         entryDate: savedDraft.entryDate || nowIsoDate(),
         timezone: savedDraft.timezone || localTimezone(),
@@ -530,21 +624,27 @@ Page({
       // Older retained drafts did not store these fields. Persist the chosen
       // fallback before uploading so every later retry keeps the same source
       // fingerprint even if this attempt times out.
-      writeDiaryDraft(diaryDraftKey(), Object.assign({}, savedDraft, {
+      if (!writeDiaryDraft(ownerKey, Object.assign({}, savedDraft, {
         audioPath: filePath,
         localId,
         entryDate: uploadMetadata.entryDate,
         timezone: uploadMetadata.timezone,
-      }));
+      }))) throw new Error("草稿保存失败，请检查存储空间");
       // 1. 上传音频并转写（POST /entries/voice）
       const transcribeRes = await uploadVoiceFile(filePath, localId, uploadMetadata);
       const entryId = transcribeRes.entry_id;
       const transcript = transcribeRes.transcript || "";
+      const displayText = paragraphizeTranscript(transcript);
 
-      const completedDraft = readDiaryDraft(diaryDraftKey());
-      writeDiaryDraft(diaryDraftKey(), Object.assign({}, completedDraft, {
+      const completedDraft = readDiaryDraft(ownerKey);
+      if (completedDraft.localId !== localId) return;
+      if (!writeDiaryDraft(ownerKey, Object.assign({}, completedDraft, {
         entryId,
-        text: transcript,
+        entryText: transcript,
+        text: displayText,
+        rawTranscript: transcript,
+        polishProposal: null,
+        polishHistory: null,
         confirmedText: transcript,
         audioPath: filePath,
         localId,
@@ -552,18 +652,28 @@ Page({
         timezone: uploadMetadata.timezone,
         status: "transcribed",
         updatedAt: Date.now(),
-      }));
+      }))) throw new Error("识别文字保存失败，录音仍保留，请检查存储空间");
+      if (!this.pageActive || ownerKey !== diaryDraftKey()) return;
       this.setData({
+        draftText: displayText,
         isUploading: false,
-        draftText: transcript,
+        rawTranscript: transcript,
+        proposedText: "",
+        polishStatus: "idle",
+        polishMessage: "",
+        polishChanges: [],
         transcribedEntryId: entryId,
         uploadFailed: false,
       });
-      wx.showToast({ title: "文字已经写在上面了", icon: "none" });
+      // Formatting is local and immediate; semantic cleanup cannot block the editor.
+      void this.onPolishTranscript();
+      wx.showToast({ title: "已分段显示，可以继续编辑", icon: "none" });
     } catch (err: any) {
+      if (!this.pageActive || ownerKey !== diaryDraftKey()) return;
       this.setData({ isUploading: false, uploadFailed: true });
-      const draft = readDiaryDraft(diaryDraftKey());
-      writeDiaryDraft(diaryDraftKey(), Object.assign({}, draft, {
+      const draft = readDiaryDraft(ownerKey);
+      if (draft.localId !== localId) return;
+      writeDiaryDraft(ownerKey, Object.assign({}, draft, {
         audioPath: filePath,
         localId,
         status: "upload_failed",
@@ -595,25 +705,47 @@ Page({
   },
 
   restoreAudioDraft() {
-    const draft = readDiaryDraft(diaryDraftKey());
+    const ownerKey = diaryDraftKey();
+    if (this.draftOwnerKey !== ownerKey) {
+      const previousOwner = this.draftOwnerKey;
+      this.polishRequestId++; this.editRevision++;
+      this.proposalKey = ""; this.proposalSource = "";
+      this.draftOwnerKey = ownerKey;
+      this.setData({ draftText: "", rawTranscript: "", proposedText: "", polishChanges: [],
+        polishStatus: "idle", polishMessage: "", showOriginal: false, transcribedEntryId: "",
+        draftLocalId: "", tempAudioPath: "", uploadFailed: false, isUploading: false,
+        textSubmitting: false, references: [], targetEntryDate: previousOwner ? "" : this.data.targetEntryDate });
+    }
+    const draft = readDiaryDraft(ownerKey);
     const references = normalizeReferences(draft || {});
-    references.forEach((item) => {
+    references.forEach((item: { path: string; missing: boolean }) => {
       try { wx.getFileSystemManager().accessSync(item.path); } catch { item.missing = true; }
     });
     this.setData({ references });
-    if (references.some((item) => item.missing) && !this.missingReferencePrompted) {
+    if (references.some((item: { missing: boolean }) => item.missing) && !this.missingReferencePrompted) {
       this.missingReferencePrompted = true;
       wx.showToast({ title: "部分参考图已失效，请更换；文字仍保留", icon: "none" });
     }
     if (draft && ["text-draft", "transcribed", "generating"].includes(draft.status) && draft.text) {
       this.setData({
         draftText: draft.text,
+        rawTranscript: draft.rawTranscript || "",
+        showOriginal: false,
         transcribedEntryId: draft.status === "transcribed" ? (draft.entryId || "") : "",
         references,
         stylePreset: draft.stylePreset || this.data.stylePreset,
         styleLabel: ({ chibi_manga: "经典手绘", warm_watercolor: "治愈水彩", anime_cel: "暖光插画", retro_comic: "复古手帐" } as Record<string, string>)[draft.stylePreset] || "治愈水彩",
         aspectRatio: draft.aspectRatio || "4:3",
       });
+      if (this.data.polishStatus !== "running") {
+        const proposal = draft.polishProposal;
+        const valid = proposal && proposal.original_text === draft.text;
+        this.proposalKey = diaryDraftKey(); this.proposalRevision = this.editRevision; this.proposalSource = draft.text;
+        this.setData({ proposedText: valid && proposal.text !== draft.text ? proposal.text : "",
+          polishChanges: valid ? proposal.changes : (draft.polishHistory?.changes || []),
+          polishStatus: valid ? "done" : "idle", polishMessage: valid ? "校对建议已保留，请核对后应用。" : "" });
+        if (valid && proposal.text !== draft.text) this.onAcceptPolish();
+      }
       return;
     }
     if (!draft || !draft.audioPath || !draft.localId || draft.status === "generating") return;

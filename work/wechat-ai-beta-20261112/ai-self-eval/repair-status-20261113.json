@@ -1,0 +1,20 @@
+{
+  "status": "local_verified_platform_retest_pending",
+  "version": "1.0.5",
+  "build": "C:\\Users\\Lenovo\\OneDrive\\文档\\邮件\\voonie\\work\\wechat-ai-beta-20261112\\built-miniprogram-eval-fix-20261113",
+  "tests": {
+    "passed": 32,
+    "failed": 0
+  },
+  "compiled_methods": 4,
+  "code_review": "approved after recovery-path fix",
+  "formal_baseline_hashes_unchanged": true,
+  "uploaded": false,
+  "platform_reevaluated": false,
+  "paid_model_calls": 0,
+  "remaining": [
+    "repeat platform cases 1-4 and 8 against this build",
+    "retest strict refusal of code/math requests in platform model",
+    "broader product scenario coverage not addressed by navigation bug fixes"
+  ]
+}

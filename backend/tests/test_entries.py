@@ -162,6 +162,10 @@ def test_date_filter_uses_requested_timezone(entries_client):
 
 def test_voice_entry_is_draft_and_temp_audio_is_removed(entries_client):
     client, media_dir = entries_client
+    class NoAnalysisOnUpload:
+        async def analyze(self, text):
+            pytest.fail("voice upload must return before semantic analysis")
+    client.app.state.diary_analyzer = NoAnalysisOnUpload()
     auth = auth_headers(client, "entry-voice") | {"Idempotency-Key": "voice-local-1"}
     response = client.post(
         "/api/v1/entries/voice",
@@ -171,8 +175,63 @@ def test_voice_entry_is_draft_and_temp_audio_is_removed(entries_client):
     )
     assert response.status_code == 201
     assert response.json()["status"] == "draft"
+    timing = response.headers["Server-Timing"]
+    for stage in ("metadata", "reserve", "asr", "review", "save"):
+        assert f"{stage};dur=" in timing
     assert response.json()["input_type"] == "voice"
+    assert response.json()["events"]["_raw_transcript"] == response.json()["redacted_text"]
+    assert response.json()["events"]["analysis_pending"] is True
     assert list(media_dir.glob("voice_*")) == []
+
+
+def test_polish_is_owned_proposal_and_never_overwrites_entry(entries_client):
+    client, _ = entries_client
+    owner = auth_headers(client, "polish-owner")
+    other = auth_headers(client, "polish-other")
+    response = client.post("/api/v1/entries/voice", headers=owner | {"Idempotency-Key": "polish-voice"},
+        files={"audio_file": ("voice.wav", wav_bytes(), "audio/wav")},
+        data={"local_id": "polish-voice", "entry_date": "2026-10-18T10:00:00Z", "timezone": "UTC"})
+    assert response.status_code == 201
+    entry_id, original = response.json()["id"], response.json()["redacted_text"]
+    url = f"/api/v1/entries/{entry_id}/polish"
+    assert client.post(url, headers=other, json={"text": original}).status_code == 404
+    assert client.post(url, headers=owner, json={"text": "   "}).status_code == 422
+    proposal = client.post(url, headers=owner, json={"text": "今天散步,看到晚霞。"})
+    assert proposal.status_code == 200
+    assert proposal.json()["text"] == "今天散步，看到晚霞。"
+    unchanged = client.get(f"/api/v1/entries/{entry_id}", headers=owner).json()
+    assert unchanged["redacted_text"] == original
+    edited = client.patch(f"/api/v1/entries/{entry_id}", headers=owner, json={"text": "自己编辑后的内容。"})
+    assert edited.json()["events"]["_raw_transcript"] == original
+
+
+@pytest.mark.parametrize("confirm_first", [True, False])
+def test_voice_cleanup_generation_keeps_original_and_defers_analysis(entries_client, confirm_first):
+    client, _ = entries_client
+    owner = auth_headers(client, "voice-cleanup-generation")
+    response = client.post("/api/v1/entries/voice", headers=owner | {"Idempotency-Key": "cleanup-flow"},
+        files={"audio_file": ("voice.wav", wav_bytes(), "audio/wav")},
+        data={"local_id": "cleanup-flow", "entry_date": "2026-10-18T10:00:00Z", "timezone": "UTC"})
+    entry_id, original = response.json()["id"], response.json()["redacted_text"]
+    if confirm_first:
+        updated = client.post(f"/api/v1/entries/{entry_id}/confirm", headers=owner,
+            json={"text": original + "我还买了一杯豆浆。", "status": "confirmed"})
+        assert updated.status_code == 200
+    queued = client.post(f"/api/v1/entries/{entry_id}/comic-jobs", headers=owner | {"Idempotency-Key": "cleanup-comic"}, json={})
+    assert queued.status_code == 202
+    job_id = queued.json()["job_id"]
+    for _ in range(50):
+        job = client.get(f"/api/v1/jobs/{job_id}", headers=owner).json()
+        if job["status"] in {"done", "failed"}:
+            break
+        time.sleep(0.05)
+    assert job["status"] == "done", job
+    assert job["result"]["raw_transcript"] == original
+    entry = client.get(f"/api/v1/entries/{entry_id}", headers=owner).json()
+    assert entry["emotion"]
+    assert "analysis_pending" not in entry["events"]
+    diary = client.get(f"/api/v1/diaries/{job_id}", headers=owner).json()
+    assert diary["raw_transcript"] == original
 
 
 def test_voice_rejects_unsupported_and_oversized_files(entries_client):

@@ -112,6 +112,7 @@ def test_memory_search_uses_entry_date_not_created_at():
                 session, user.id, "我上次提到考试是什么时候？", now=datetime(2026, 8, 28, tzinfo=timezone.utc)
             )
             assert results
-            assert results[0].happened_date == "2026-08-26"
+            assert results[0].happened_date == "2026-08-27"
+            assert len(results) == 1  # artifact and source entry share one identity
         await engine.dispose()
     asyncio.run(scenario())

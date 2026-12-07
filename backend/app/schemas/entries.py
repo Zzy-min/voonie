@@ -77,3 +77,14 @@ class EntryResponse(BaseModel):
 class EntryListResponse(BaseModel):
     items: list[EntryResponse]
     next_cursor: str | None = None
+
+
+class TranscriptPolishRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=20000)
+
+    @field_validator("text")
+    @classmethod
+    def reject_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("text cannot be blank")
+        return value

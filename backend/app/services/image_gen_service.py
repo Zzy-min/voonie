@@ -1,4 +1,9 @@
 import io
+import base64
+import asyncio
+import threading
+import logging
+import time
 from pathlib import Path
 from typing import Any
 from PIL import Image
@@ -11,6 +16,7 @@ from voonie.backend.app.providers.image import (
 )
 from voonie.backend.app.services.storage_service import StorageService, storage_service
 from voonie.backend.app.services.prompt_builder import build_panel_prompt
+from voonie.backend.app.services.identity_portrait_cache import IdentityPortraitCache, identity_spec
 
 class ImageGenService:
     """连环画单格图像生成服务"""
@@ -24,6 +30,41 @@ class ImageGenService:
         self.provider = provider or get_image_provider(app_settings)
         self.settings = app_settings
         self.storage = storage
+        self._fit_lock = threading.Lock()
+        self.identity_cache = IdentityPortraitCache(ttl=min(3600, app_settings.TEMP_FILE_TTL_HOURS * 3600))
+
+    async def identity_portrait(self, owner, character, bible, seed, style, version=None):
+        if not getattr(self.provider, "identity_enabled", self.settings.DASHSCOPE_IDENTITY_ENABLED):
+            raise RuntimeError("独立人物参考尚未启用")
+        model = getattr(self.provider, "identity_model", self.settings.DASHSCOPE_IMAGE_MODEL)
+        fingerprint, prompt = identity_spec(character, bible, seed, style,
+                                             model, version)
+        async def generate():
+            return await self.provider.generate(prompt, ref_image=None, seed=seed)
+        started = time.perf_counter()
+        image, hit = await self.identity_cache.get(
+            owner, fingerprint, generate, scope=version[0] if version else None,
+        )
+        logging.getLogger("uvicorn.error").info(
+            "diary_identity_portrait_ms=%d cache_hit=%d",
+            int((time.perf_counter() - started) * 1000), hit,
+        )
+        return image
+
+    async def independent_identity(self, owner, character, bible, style, source_data):
+        # Explicit user subject references retain priority; generated diary
+        # scenes are never accepted by this method as identity assets.
+        if character.visual_identity == "human":
+            explicit = source_data.get("ref_image_b64")
+            if explicit:
+                return base64.b64decode(explicit.split(",", 1)[-1], validate=True)
+            for reference in source_data.get("reference_inputs") or []:
+                if reference["type"] in {"subject", "combined"}:
+                    return base64.b64decode(reference["image_b64"], validate=True)
+        return await self.identity_portrait(
+            owner, character, bible, source_data.get("character_seed"), style,
+            (source_data.get("character_id"), source_data.get("character_version")),
+        )
 
     async def generate_panel_image(
         self,
@@ -48,6 +89,7 @@ class ImageGenService:
             style_prompt,
             character_bible,
             use_ref=bool(ref_image),
+            scene_first=bool(getattr(self.provider, "scene_prompt_required", False)),
         )
         reference_note = ""
         if ref_images:
@@ -64,9 +106,12 @@ class ImageGenService:
         provider_options = {"ref_image": ref_image, "seed": seed}
         if ref_images:
             provider_options["ref_images"] = ref_images
+        provider_started = time.perf_counter()
+        attempts = 1
         try:
             image_bytes = await self.provider.generate(full_prompt, **provider_options)
         except ImagePromptRejectedError:
+            attempts += 1
             full_prompt = build_panel_prompt(
                 panel,
                 character,
@@ -74,14 +119,27 @@ class ImageGenService:
                 character_bible,
                 use_ref=bool(ref_image),
                 abstract=True,
+                scene_first=bool(getattr(self.provider, "scene_prompt_required", False)),
             )
             full_prompt += reference_note
             image_bytes = await self.provider.generate(full_prompt, **provider_options)
-        image_bytes = self._fit_without_crop(image_bytes, aspect_ratio)
+        logging.getLogger("uvicorn.error").info(
+            "diary_image_provider_ms=%d prompt_attempts=%d",
+            int((time.perf_counter() - provider_started) * 1000), attempts,
+        )
+        fit_started = time.perf_counter()
+        image_bytes = await asyncio.to_thread(self._fit_serialized, image_bytes, aspect_ratio)
+        logging.getLogger("uvicorn.error").info("diary_image_fit_ms=%d", int((time.perf_counter() - fit_started) * 1000))
         # Generated output is subject to the image provider's own safeguards.
         # User-supplied images are handled separately at their upload endpoints.
         path = self.storage.save_bytes(image_bytes, suffix=".png")
         return path, full_prompt
+
+    def _fit_serialized(self, image_bytes: bytes, aspect_ratio: str) -> bytes:
+        # Keep the existing single-image memory/CPU budget without blocking the
+        # event loop while other diary/voice requests are in flight.
+        with self._fit_lock:
+            return self._fit_without_crop(image_bytes, aspect_ratio)
 
     @staticmethod
     def _fit_without_crop(image_bytes: bytes, aspect_ratio: str) -> bytes:

@@ -54,10 +54,10 @@ async def chat_with_pet(
 
     history_list = [h.model_dump(mode="json") for h in req.history] if req.history else None
     scope_started = time.perf_counter()
-    allowed = await request.app.state.pet_agent.allows_message(req.message, history_list)
+    turn = await request.app.state.pet_agent.classify_message(req.message, history_list)
     logging.getLogger("voonie.performance").info("pet_scope_ms=%d", int((time.perf_counter() - scope_started) * 1000))
-    if not allowed:
-        response = PetCompanionAgent.scope_refusal()
+    if not turn.allowed:
+        response = PetCompanionAgent.scope_refusal(req.message)
         await review_text(request, current_user, response.reply)
         return pet_chat_result(response, req.stream)
 
@@ -73,7 +73,8 @@ async def chat_with_pet(
     user_quote = getattr(current_user, "quote", "") or ""
     user_quote_note = getattr(current_user, "quote_note", "") or ""
 
-    needs_memory = bool(current_user.memory_opt_in and PetCompanionAgent.should_retrieve_memory(req.message, [h.model_dump() for h in req.history or []]))
+    memory_query = PetCompanionAgent.memory_query(req.message, history_list)
+    needs_memory = bool(current_user.memory_opt_in and PetCompanionAgent.should_retrieve_memory(memory_query, history_list))
     query_started = time.perf_counter()
     # 3. Query Total Diaries and Recent Diary Entries & Artifacts
     total_diaries = (
@@ -82,69 +83,10 @@ async def chat_with_pet(
         )
     ) or 0 if needs_memory else 0
 
-    recent_artifacts: list[tuple[DiaryArtifact, DiaryEntry | None]] = []
-    recent_entries: list[DiaryEntry] = []
-    if needs_memory:
-        recent_artifacts = list(
-            (
-                await db.execute(
-                    select(DiaryArtifact, DiaryEntry)
-                    .outerjoin(DiaryEntry, (DiaryEntry.id == DiaryArtifact.entry_id) & (DiaryEntry.user_id == current_user.id))
-                    .where(DiaryArtifact.user_id == current_user.id)
-                    .order_by(DiaryArtifact.created_at.desc())
-                    .limit(5)
-                )
-            ).all()
-        )
-
-        recent_entries = list(
-            (
-                await db.scalars(
-                    select(DiaryEntry)
-                    .where(DiaryEntry.user_id == current_user.id)
-                    .order_by(DiaryEntry.entry_date.desc())
-                    .limit(5)
-                )
-            ).all()
-        )
-
-    # 4. Format Recent Diary Data
+    # Use the matching server-side records below. Mixing five unrelated recent
+    # diaries into an explicit historical request encouraged confident wrong dates.
     recent_diaries_list: list[dict[str, Any]] = []
-    emotions_list: list[str] = []
-
-    for art, entry in recent_artifacts:
-        dated = entry.entry_date if entry and entry.entry_date else art.created_at
-        date_str = dated.strftime("%Y-%m-%d") if dated else ""
-        recent_diaries_list.append({
-            "date": date_str,
-            "title": art.title,
-            "text": art.transcript_redacted or art.companion_note,
-            "emotion": f"{art.emotion_label} ({art.mood_score}/10)",
-        })
-        if art.emotion_label:
-            emotions_list.append(art.emotion_label)
-
-    for entry in recent_entries:
-        date_str = entry.entry_date.strftime("%Y-%m-%d") if entry.entry_date else ""
-        if not any(d["date"] == date_str for d in recent_diaries_list):
-            emo_data = entry.emotion_json or {}
-            label = emo_data.get("label", "平静")
-            intensity = emo_data.get("intensity", 7)
-            recent_diaries_list.append({
-                "date": date_str,
-                "title": "今日随笔",
-                "text": entry.redacted_text,
-                "emotion": f"{label} ({intensity}/10)",
-            })
-            emotions_list.append(label)
-
-    # Mood Trend calculation
-    recent_mood = req.recent_mood_trend
-    if not recent_mood:
-        if emotions_list:
-            recent_mood = f"最近心情主要是：{'、'.join(set(emotions_list[:3]))}"
-        else:
-            recent_mood = "平静温和"
+    recent_mood = "未知（没有可用的心情记录，不推断用户当前心情）"
 
     # Contextual memory retrieval decision
     # Historical context is always loaded from the authenticated user's server-side data.
@@ -155,7 +97,7 @@ async def chat_with_pet(
     retrieval_reason = "memory_disabled" if not current_user.memory_opt_in else "no_history_intent"
     if should_retrieve:
         try:
-            context_items = await request.app.state.memory_service.search(db, current_user.id, req.message, limit=5)
+            context_items = await request.app.state.memory_service.search(db, current_user.id, memory_query, limit=5)
             retrieval_reason = "explicit_history_query" if context_items else "no_candidates"
         except Exception:
             context_items = []
@@ -167,7 +109,7 @@ async def chat_with_pet(
     if not memory_still_enabled:
         recent_diaries_list = []
         context_items = []
-        recent_mood = "平静温和"
+        recent_mood = "未知（记忆已关闭，不推断用户当前心情）"
         should_retrieve = False
         retrieval_reason = "memory_disabled"
 
@@ -188,6 +130,7 @@ async def chat_with_pet(
         pet_type=req.pet_type or "dog",
         user_nickname=nickname,
         scope_checked=True,
+        response_style=turn.response_style,
         user_quote=user_quote,
         user_quote_note=user_quote_note,
         time_context=time_context,
@@ -209,7 +152,7 @@ async def chat_with_pet(
 async def get_pet_status(pet_name: str = "Voonie", _current_user: User = Depends(get_current_user)):
     return {
         "pet_name": pet_name,
-        "greeting": f"嗨！我是你的日记小管家 {pet_name}，今天发生了什么有趣的事吗？快说给我听听吧！🐾",
+        "greeting": "想聊什么都可以慢慢说，今天的事、这会儿的心情，或者发个表情也行。",
         "idle_animations": ["sleep", "look_around", "write_diary", "happy_dance"],
         "status": "ready",
     }

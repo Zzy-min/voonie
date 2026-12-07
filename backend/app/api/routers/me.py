@@ -124,6 +124,7 @@ async def delete_data(
     await db.delete(current_user)
     await db.commit()
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    request.app.state.image_service.identity_cache.clear_owner(user_id)
     response.delete_cookie("voonie_access", path="/")
     response.delete_cookie("voonie_refresh", path=f"{request.app.state.settings.API_PREFIX}/auth")
     return response

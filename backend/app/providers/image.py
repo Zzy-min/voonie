@@ -1,6 +1,8 @@
 import base64
 import hashlib
 import io
+import logging
+import time
 from typing import Protocol
 
 import httpx
@@ -123,6 +125,18 @@ class ArkImageProvider:
         self.client = client
         self.mock_fallback = MockImageProvider()
 
+    @property
+    def identity_enabled(self) -> bool:
+        return self.settings.ARK_IDENTITY_ENABLED
+
+    @property
+    def scene_prompt_required(self) -> bool:
+        return self.identity_enabled
+
+    @property
+    def identity_model(self) -> str:
+        return f"ark:{self.settings.ARK_IMAGE_MODEL}"
+
     async def generate(
         self,
         prompt: str,
@@ -138,9 +152,15 @@ class ArkImageProvider:
                 "size": "2K",
                 "response_format": "b64_json",
                 "watermark": False,
-                "sequential_image_generation": "disabled",
-                "stream": False,
             }
+            if self.identity_enabled:
+                payload.update(size="2048x1536", optimize_prompt_options={"mode": "standard"})
+            # Seedream 5.0 Pro/Flash expose single-image, nonstreaming output
+            # without accepting the legacy sequential-generation parameters.
+            if not self.settings.ARK_IMAGE_MODEL.startswith((
+                "doubao-seedream-5-0-flash", "doubao-seedream-5-0-pro",
+            )):
+                payload.update(sequential_image_generation="disabled", stream=False)
             images = ([ref_image] if ref_image is not None else []) + (ref_images or [])
             if images:
                 payload["image"] = [
@@ -148,18 +168,29 @@ class ArkImageProvider:
                     for image in images
                 ]
             try:
+                post_started = time.perf_counter()
                 response = await request_with_retry(
                     client,
                     "POST",
                     f"{self.settings.ARK_BASE_URL.rstrip('/')}/images/generations",
+                    # A timed-out paid POST may still be generating upstream.
+                    # Do not silently submit another generation request.
+                    attempts=1,
                     headers={"Authorization": f"Bearer {self.settings.ARK_API_KEY}"},
                     json=payload,
+                )
+                logging.getLogger("uvicorn.error").info(
+                    "ark_image_post_ms=%d", int((time.perf_counter() - post_started) * 1000),
                 )
                 item = response.json()["data"][0]
                 if item.get("b64_json"):
                     return base64.b64decode(item["b64_json"], validate=True)
                 if item.get("url"):
+                    download_started = time.perf_counter()
                     image_response = await request_with_retry(client, "GET", item["url"])
+                    logging.getLogger("uvicorn.error").info(
+                        "ark_image_download_ms=%d", int((time.perf_counter() - download_started) * 1000),
+                    )
                     return image_response.content
                 raise ValueError("Ark image provider response contained no image data")
             except httpx.HTTPStatusError as exc:
@@ -185,7 +216,11 @@ class ArkImageProvider:
 
 
 def get_image_provider(settings: Settings, client: httpx.AsyncClient | None = None) -> ImageProvider:
-    if settings.ARK_API_KEY:
+    if settings.IMAGE_PROVIDER == "dashscope":
+        from voonie.backend.app.providers.dashscope_image import DashScopeImageProvider
+
+        return DashScopeImageProvider(settings, client)
+    if settings.IMAGE_PROVIDER == "ark" or settings.ARK_API_KEY:
         return ArkImageProvider(settings, client)
     if settings.OPENAI_API_KEY:
         return OpenAIImageProvider(settings, client)

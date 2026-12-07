@@ -38,6 +38,8 @@ async def execute_panel_retry_job(context: dict, job_id: str) -> None:
             return
         storyboard_panel = ComicPanel.model_validate(panel.storyboard_json)
         snapshot = artifact.character_snapshot_json or {}
+        source_job = await session.get(Job, artifact.job_id)
+        source_data = dict(source_job.request_json or {}) if source_job else {}
         character = CharacterConfig(
             character_name=snapshot.get("character_name", "我"),
             appearance_prompt=snapshot.get("appearance_prompt", CharacterConfig().appearance_prompt),
@@ -57,12 +59,19 @@ async def execute_panel_retry_job(context: dict, job_id: str) -> None:
         )
 
     try:
+        image_service = context["image_service"]
+        if getattr(image_service.provider, "scene_prompt_required", False):
+            style = source_data.get("custom_style") or image_service.settings.STYLE_PRESETS[character.style_preset]
+            identity_reference = await image_service.independent_identity(
+                job.user_id, character, snapshot.get("bible"), style, source_data,
+            )
         image_path, prompt = await context["image_service"].generate_panel_image(
             storyboard_panel,
             character,
-            None,
+            source_data.get("custom_style"),
             ref_image=identity_reference,
             character_bible=snapshot.get("bible"),
+            seed=source_data.get("character_seed"),
             review_openid=owner.wechat_openid if owner else None,
         )
         storyboard_panel.image_url = context["storage"].get_file_url(image_path)

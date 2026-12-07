@@ -50,6 +50,7 @@ Page({
     calendarDays: [] as CalendarDay[],
     currentMonthDiaries: 0 as number,
     dayMemories: [] as DayMemory[],
+    coverPlaceholder: "/assets/images/voonie/vonnie-writing-desk-hd.jpg",
     loading: true,
     failed: false,
     scrollTop: 0,
@@ -60,6 +61,11 @@ Page({
   allDiaries: [] as DiaryItem[],
   _initedOnce: false as boolean,
   fetchRevision: 0,
+  renderRevision: 0,
+  diariesScope: getSessionScope(),
+  stateTimer: null as ReturnType<typeof setTimeout> | null,
+  pendingState: null as Record<string, number> | null,
+  currentScrollTop: null as number | null,
   stopUpdates: null as null | (() => void),
   stateKey: "voling_calendar_state",
 
@@ -95,11 +101,15 @@ Page({
   // 拉取用户日记并按本地日期聚合（禁止硬编码日期标记）
   async fetchDiaries() {
     const scope = getSessionScope(), revision = ++this.fetchRevision;
-    if (!getAccessToken()) {
+    if (scope !== this.diariesScope || !getAccessToken()) {
+      this.renderRevision += 1;
+      this.diariesScope = scope;
       this.allDiaries = [];
       this.diariesByDate = {};
       this.generateCalendar();
-      this.renderTodayMemories();
+      this.setData({ dayMemories: [], failed: false });
+    }
+    if (!getAccessToken()) {
       this.setData({ loading: false, failed: false });
       return;
     }
@@ -122,10 +132,12 @@ Page({
     } catch (e) {
       if (scope !== getSessionScope() || revision !== this.fetchRevision) return;
       console.warn("Fetch diaries error:", e);
+      this.renderRevision += 1;
       this.setData({ loading: false, failed: true, dayMemories: [] });
     }
   },
-  onUnload() { this.fetchRevision += 1; this.stopUpdates?.(); },
+  onHide() { this.renderRevision += 1; this.flushState(); },
+  onUnload() { this.fetchRevision += 1; this.renderRevision += 1; this.stopUpdates?.(); this.flushState(); },
 
   // 优先使用用户记录时提交的业务日期和时区；旧数据才回退 created_at。
   diaryDateKey(d: DiaryItem): string {
@@ -154,8 +166,8 @@ Page({
   },
 
   // 依据当前 year/month 生成完整月历网格（含上月/下月占位）
-  generateCalendar() {
-    const { year, month } = this.data;
+  generateCalendar(patch: { year?: number; month?: number; selectedDate?: number } = {}, publish = true) {
+    const { year, month, selectedDate } = { ...this.data, ...patch };
     const first = new Date(year, month - 1, 1);
     const startWeekday = first.getDay(); // 0-6
     const daysInMonth = new Date(year, month, 0).getDate();
@@ -167,7 +179,7 @@ Page({
     for (let i = startWeekday - 1; i >= 0; i--) {
       const day = prevDaysInMonth - i;
       cells.push({
-        id: `prev-${this.data.year}-${day}`,
+        id: `prev-${year}-${day}`,
         day,
         lunar: "",
         isCurrentMonth: false,
@@ -185,7 +197,7 @@ Page({
         day: d,
         lunar: "",
         isCurrentMonth: true,
-        isSelected: d === this.data.selectedDate,
+        isSelected: d === selectedDate,
         hasDiary: diaries.length > 0,
       });
     }
@@ -206,34 +218,70 @@ Page({
 
     const monthPrefix = `${year}-${pad(month)}-`;
     const currentMonthDiaries = Object.keys(this.diariesByDate).filter((key) => key.startsWith(monthPrefix)).length;
-    this.setData({ calendarDays: cells, loading: false, currentMonthDiaries });
+    const view = { ...patch, calendarDays: cells, loading: false, currentMonthDiaries };
+    if (publish) this.setData(view);
+    return view;
   },
 
   // 渲染当前选中日期对应的回忆卡
-  async renderTodayMemories() {
-    const { year, month, selectedDate } = this.data;
+  renderTodayMemories(patch: { year?: number; month?: number; selectedDate?: number; calendarDays?: CalendarDay[]; loading?: boolean; currentMonthDiaries?: number } = {}) {
+    const scope = getSessionScope(), revision = ++this.renderRevision;
+    if (scope !== this.diariesScope || !getAccessToken()) {
+      this.diariesScope = scope;
+      this.allDiaries = [];
+      this.diariesByDate = {};
+      const calendar = this.generateCalendar(patch, false);
+      this.setData({ ...calendar, dayMemories: [], failed: false });
+      return;
+    }
+    const { year, month, selectedDate } = { ...this.data, ...patch };
     const key = `${year}-${pad(month)}-${pad(selectedDate)}`;
     const diaries = [...(this.diariesByDate[key] || [])].sort((a, b) =>
       new Date(b.entry_date || b.created_at || 0).getTime() - new Date(a.entry_date || a.created_at || 0).getTime()
     );
 
-    const mem: DayMemory[] = await Promise.all(diaries.map(async (d) => ({
+    const placeholder = this.data.coverPlaceholder;
+    const mem: DayMemory[] = diaries.map((d) => ({
       id: d.id,
       title: d.title || "未命名手帐",
       mood: d.mood || "平静",
       time: this.formatTime(d.created_at),
-      image_url:
-        d.panels && d.panels[0]?.image_url
-          ? await authenticatedMediaUrl(d.panels[0].image_url)
-          : "/assets/images/ui/card-sleep-cushion.png",
+      image_url: placeholder,
       summary: (d.full_content || d.summary || "").replace(/\s+/g, " ").slice(0, 68),
       imageCount: Array.isArray(d.panels) ? d.panels.filter((panel) => panel.image_url).length : 0,
-    })));
+    }));
 
     this.setData({
+      ...patch,
       dayMemories: mem,
       failed: false,
+    }, () => {
+      // 原生视图确认日期与文字已一起更新后，才执行可能同步读缓存的媒体逻辑。
+      if (revision !== this.renderRevision || scope !== getSessionScope() || !getAccessToken()) return;
+      diaries.forEach(async (diary, index) => {
+        const source = diary.panels?.[0]?.image_url;
+        if (!source) return;
+        try {
+          const url = await authenticatedMediaUrl(source);
+          const selected = `${this.data.year}-${pad(this.data.month)}-${pad(this.data.selectedDate)}`;
+          if (!url || scope !== getSessionScope() || !getAccessToken()
+            || revision !== this.renderRevision || key !== selected
+            || this.data.dayMemories[index]?.id !== diary.id) return;
+          this.setData({ [`dayMemories[${index}].image_url`]: url });
+        } catch (_) {
+          // 单张图片失败保留本地占位，不影响当天文字或其它封面。
+        }
+      });
     });
+  },
+
+  onCoverError(e: WechatMiniprogram.BaseEvent) {
+    if (this.diariesScope !== getSessionScope() || !getAccessToken()) return;
+    const { id, source } = e.currentTarget.dataset;
+    const index = this.data.dayMemories.findIndex((item) => item.id === id && item.image_url === source);
+    // Ignore events from a card/source that was replaced during date selection.
+    if (index < 0 || source === this.data.coverPlaceholder) return;
+    this.setData({ [`dayMemories[${index}].image_url`]: this.data.coverPlaceholder });
   },
 
   formatTime(iso: string): string {
@@ -248,16 +296,14 @@ Page({
     if (isCur === false || isCur === "false") return; // 其它月份占位不可选
     const dayNum = Number(day);
     if (!dayNum || dayNum < 1) return;
-    const { year, month } = this.data;
     // 更新选中态
     const updated = this.data.calendarDays.map((d) => ({
       ...d,
       isSelected: d.isCurrentMonth && d.day === dayNum,
     }));
-    this.setData({ selectedDate: dayNum, calendarDays: updated });
-    this.persistState({ selectedDate: dayNum });
     // 日期只负责筛选。即使只有一篇，也先展示当天列表，不自动进入详情。
-    this.renderTodayMemories();
+    this.renderTodayMemories({ selectedDate: dayNum, calendarDays: updated });
+    this.persistState({ selectedDate: dayNum });
   },
 
   onPrevMonth() {
@@ -284,10 +330,8 @@ Page({
     // 保持选中到 1 号附近合理范围
     const daysInMonth = new Date(year, month, 0).getDate();
     const selectedDate = Math.min(this.data.selectedDate, daysInMonth);
-    this.setData({ year, month, selectedDate });
+    this.renderTodayMemories(this.generateCalendar({ year, month, selectedDate }, false));
     this.persistState({ year, month, selectedDate });
-    this.generateCalendar();
-    this.renderTodayMemories();
   },
 
   onPickYear() {
@@ -297,10 +341,7 @@ Page({
       itemList: years,
       success: (res) => {
         const target = cur - 2 + res.tapIndex;
-        this.setData({ year: target });
-        this.persistState({ year: target });
-        this.generateCalendar();
-        this.renderTodayMemories();
+        this.switchMonth(target, this.data.month);
       },
     });
   },
@@ -332,17 +373,30 @@ Page({
 
   onCalendarScroll(e: WechatMiniprogram.CustomEvent) {
     const scrollTop = Number((e.detail as any).scrollTop) || 0;
-    this.setData({ scrollTop });
+    // scroll-top 只负责首次恢复；滚动回传再 setData 会反向驱动原生滚动。
+    this.currentScrollTop = scrollTop;
     this.persistState({ scrollTop });
   },
 
   persistState(patch: Record<string, number>) {
-    wx.setStorageSync(this.stateKey, Object.assign({
+    this.pendingState = Object.assign({
       year: this.data.year,
       month: this.data.month,
       selectedDate: this.data.selectedDate,
-      scrollTop: this.data.scrollTop,
-    }, patch));
+      scrollTop: this.currentScrollTop ?? this.data.scrollTop,
+    }, patch);
+    if (this.stateTimer !== null) clearTimeout(this.stateTimer);
+    this.stateTimer = setTimeout(() => this.flushState(), 250);
+  },
+
+  flushState() {
+    if (this.stateTimer !== null) clearTimeout(this.stateTimer);
+    this.stateTimer = null;
+    const state = this.pendingState;
+    this.pendingState = null;
+    if (!state) return;
+    try { wx.setStorageSync(this.stateKey, state); }
+    catch (_) { console.warn("Calendar position could not be saved"); }
   },
 
   onSearchClick() {

@@ -6,6 +6,9 @@
   <!-- 顶部状态栏与导航 -->
   <view class="bookshelf-header" style="padding-top: {{statusBarHeight}}px;">
     <view class="header-nav" style="height: {{navBarHeight}}px; padding-right: {{navRightPadding}}px;">
+      <button class="nav-back-btn" bindtap="onBack" aria-label="返回上一页">
+        <image class="back-icon-svg" src="/assets/icons/icon-back.svg" mode="aspectFit" />
+      </button>
       <view class="page-title-box">
         <text class="page-title">我的书架</text>
         <text class="page-sub">把自己写过的平凡，一本一本珍藏起来</text>

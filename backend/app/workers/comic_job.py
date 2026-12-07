@@ -22,8 +22,12 @@ from voonie.backend.app.services.storyboard_agent import StoryboardAgent
 from voonie.backend.app.services.prompt_builder import character_snapshot
 from voonie.backend.app.services.visual_subject import resolve_visual_character
 from voonie.backend.app.services.content_review import ContentReview
+from voonie.backend.app.services.panel_rendering import PanelRenderingStopped, render_diary_panels
+from voonie.backend.app.services.identity_reference import retained_identity_reference
 from voonie.backend.app.workers.cleanup import cleanup_cron
 from voonie.backend.app.providers.embeddings import get_embedding_provider
+
+RENDERING_TIMEOUT_SECONDS = 90.0
 
 
 async def update_job(
@@ -72,7 +76,7 @@ async def execute_comic_job(context: dict[str, Any], job_id: str) -> None:
             return
         request_data = dict(job.request_json)
         queued_at = job.created_at.replace(tzinfo=timezone.utc) if job.created_at.tzinfo is None else job.created_at
-        logging.getLogger("voonie.performance").info("job_queue_ms=%d", max(0, int((datetime.now(timezone.utc) - queued_at).total_seconds() * 1000)))
+        logging.getLogger("uvicorn.error").info("job_queue_ms=%d", max(0, int((datetime.now(timezone.utc) - queued_at).total_seconds() * 1000)))
         owner = await session.get(User, job.user_id)
         user_nickname = (owner.nickname or "小主人").strip() if owner else "小主人"
 
@@ -91,12 +95,15 @@ async def execute_comic_job(context: dict[str, Any], job_id: str) -> None:
             "and key action completely inside frame with generous safe margins; no cropped head or limbs."
         )
         effective_style = f"{base_style}\n{framing_prompt}"
+        planning_started = time.perf_counter()
         storyboard = await context["storyboard_agent"].generate_storyboard(
             request_data["text"],
             character,
             effective_style,
             user_nickname,
         )
+        logging.getLogger("uvicorn.error").info("diary_planning_ms=%d", int((time.perf_counter() - planning_started) * 1000))
+        review_started = time.perf_counter()
         if owner and owner.wechat_openid and context["image_service"].settings.CONTENT_REVIEW_ENABLED:
             async with httpx.AsyncClient() as client:
                 await ContentReview(context["image_service"].settings, client).check_text(
@@ -116,6 +123,7 @@ async def execute_comic_job(context: dict[str, Any], job_id: str) -> None:
                     ]),
                     owner.wechat_openid if owner else None,
                 )
+        logging.getLogger("uvicorn.error").info("diary_review_ms=%d", int((time.perf_counter() - review_started) * 1000))
 
         ref_image_b64 = request_data.get("ref_image_b64")
         ref_image_bytes = None
@@ -130,6 +138,17 @@ async def execute_comic_job(context: dict[str, Any], job_id: str) -> None:
             return
         character_bible = request_data.get("character_bible")
         identity_seed = request_data.get("character_seed")
+        isolated_identity = bool(getattr(context["image_service"].provider, "scene_prompt_required", False))
+        if isolated_identity:
+            ref_image_bytes = await context["image_service"].independent_identity(
+                job.user_id, character, character_bible, base_style, request_data,
+            )
+        elif not isolated_identity and not ref_image_bytes and len(storyboard.panels) > 1 and not request_data.get("reference_inputs"):
+            ref_image_bytes = await retained_identity_reference(
+                session_factory, job.user_id, character, character_bible,
+                identity_seed, custom_style, context["storage"].base_dir,
+            )
+        logging.getLogger("uvicorn.error").info("diary_identity_available=%d", bool(ref_image_bytes))
         reference_images = []
         reference_types = []
         for reference in request_data.get("reference_inputs", []):
@@ -154,36 +173,26 @@ async def execute_comic_job(context: dict[str, Any], job_id: str) -> None:
                 review_openid=owner.wechat_openid if owner else None,
                 **reference_options,
             )
-            logging.getLogger("voonie.performance").info("panel_render_ms=%d", int((time.perf_counter() - render_started) * 1000))
+            logging.getLogger("uvicorn.error").info("panel_render_ms=%d", int((time.perf_counter() - render_started) * 1000))
             panel.image_url = context["storage"].get_file_url(image_path)
             return index, image_path, prompt
 
-        indexed_panels = list(enumerate(storyboard.panels, start=1))
-        first_rendered = await render_one(indexed_panels[0], ref_image_bytes)
-        if not await update_job(
-            session_factory, job_id, status="running", stage="rendering",
-            progress=0.25 + 0.6 / len(indexed_panels),
-        ):
-            return
-        # 后续画面始终复用明确的角色参考；若用户没有上传参考图，就以首图
-        # 作为本篇日记的身份锚点，避免每张图独立抽样后更换主人公。
-        identity_reference = ref_image_bytes or first_rendered[1].read_bytes()
-        async def render_and_report(item):
-            rendered_panel = await render_one(item, identity_reference)
-            return rendered_panel
-
-        remaining = []
-        for completed in asyncio.as_completed(
-            [render_and_report(item) for item in indexed_panels[1:]]
-        ):
-            remaining.append(await completed)
-            if not await update_job(
+        async def report_panels(completed, total):
+            return await update_job(
                 session_factory, job_id, status="running", stage="rendering",
-                progress=0.25 + 0.6 * (1 + len(remaining)) / len(indexed_panels),
-            ):
-                return
-        rendered = [first_rendered, *remaining]
-        rendered.sort(key=lambda item: item[0])
+                progress=0.25 + 0.6 * completed / total,
+            )
+
+        rendering_started = time.perf_counter()
+        try:
+            async with asyncio.timeout(RENDERING_TIMEOUT_SECONDS):
+                rendered = await render_diary_panels(
+                    storyboard.panels, render_one, report_panels, context["storage"].delete,
+                    reference=ref_image_bytes,
+                )
+        except TimeoutError as error:
+            raise TimeoutError("图片生成超时，请稍后重试；日记原文已保留") from error
+        logging.getLogger("uvicorn.error").info("diary_rendering_ms=%d panels=%d", int((time.perf_counter() - rendering_started) * 1000), len(rendered))
         panel_paths = [item[1] for item in rendered]
         prompts = {item[0]: item[2] for item in rendered}
 
@@ -258,7 +267,7 @@ async def execute_comic_job(context: dict[str, Any], job_id: str) -> None:
             result.update(
                 artifact_id=artifact.id,
                 entry_id=entry.id,
-                raw_transcript=request_data["text"],
+                raw_transcript=request_data.get("raw_transcript", request_data["text"]),
                 organized_diary=storyboard.organized_diary,
                 emotion_curve=[point.model_dump(mode="json") for point in storyboard.emotion_curve],
                 key_quote=storyboard.key_quote,
@@ -291,7 +300,9 @@ async def execute_comic_job(context: dict[str, Any], job_id: str) -> None:
                     embedding=embedding,
                 ))
             await session.commit()
-        logging.getLogger("voonie.performance").info("job_total_ms=%d", int((time.perf_counter() - started_at) * 1000))
+        logging.getLogger("uvicorn.error").info("job_total_ms=%d", int((time.perf_counter() - started_at) * 1000))
+    except PanelRenderingStopped:
+        return
     except Exception as exc:
         async with session_factory() as session:
             job = await session.get(Job, job_id)

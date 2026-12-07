@@ -1,0 +1,105 @@
+{
+  "apis": [
+    {
+      "name": "openDiaryLibrary",
+      "description": "查看当前用户已记录的日记列表和绘本书架，支持在页面中浏览与搜索日记；不声称有不存在的收藏，不返回正文。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "navigation_pending"
+            ]
+          }
+        }
+      },
+      "_meta": {
+        "ui": {
+          "pagePath": "/pages/bookshelf/index"
+        }
+      }
+    },
+    {
+      "name": "openPetCompanion",
+      "description": "进入 Vonnie 萌宠页查看宠物状态并由用户亲自互动或聊心情，不代发聊天消息。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "navigation_pending"
+            ]
+          }
+        }
+      },
+      "_meta": {
+        "ui": {
+          "pagePath": "/pages/pet/index"
+        }
+      }
+    },
+    {
+      "name": "openPersonalProfile",
+      "description": "进入当前用户个人中心查看个人资料与设置入口，不修改账号信息、不改变权限。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "navigation_pending"
+            ]
+          }
+        }
+      },
+      "_meta": {
+        "ui": {
+          "pagePath": "/pages/profile/index"
+        }
+      }
+    },
+    {
+      "name": "openDiaryCharacters",
+      "description": "查看当前用户可用的日记角色列表和官方角色形象，由用户亲自选择，不创建、删除或修改角色。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "navigation_pending"
+            ]
+          }
+        }
+      },
+      "_meta": {
+        "ui": {
+          "pagePath": "/pages/characters/index"
+        }
+      }
+    }
+  ],
+  "components": []
+}

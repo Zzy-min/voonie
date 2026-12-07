@@ -1,5 +1,7 @@
 // components/pet-chat-drawer/index.ts
 import { petSession } from "../../utils/petSession";
+import { normalizeChatInput, submittedChatText } from "../../utils/chatInput";
+import { scrollChatToLatest, cancelChatScroll } from "../../utils/chatScroll";
 
 Component({
   properties: {
@@ -14,21 +16,26 @@ Component({
     messages: [] as Array<{ id: string; role: "user" | "pet"; content: string }>,
     loading: false,
     scrollTop: 0,
+    scrollEndId: "",
+    bottomAnchorId: "chat-bottom-0",
   },
 
   lifetimes: {
-    attached() { this.unsubscribeChat = petSession.subscribe((state: any) => this.setData({ ...state, scrollTop: state.messages.length * 200 })); },
-    detached() { this.unsubscribeChat?.(); },
+    attached() { this.unsubscribeChat = petSession.subscribe((state: any) => this.setData({ ...state }, () => this.scrollToLatest())); },
+    detached() { cancelChatScroll(this); this.unsubscribeChat?.(); },
   },
-  observers: { visible(value: boolean) { if (value) petSession.sync(); } },
+  observers: { visible(value: boolean) { if (value) { petSession.sync(); this.scrollToLatest(); } } },
   pageLifetimes: { show() { petSession.sync(); } },
   methods: {
+    scrollToLatest() { scrollChatToLatest(this, wx.nextTick); },
     onClose() {
       this.triggerEvent("close");
     },
 
     onInput(e: WechatMiniprogram.Input) {
-      this.setData({ inputValue: e.detail.value });
+      const value = normalizeChatInput(e.detail.value).inputValue;
+      this.setData({ inputValue: value });
+      return value;
     },
 
     onSelectTag(e: WechatMiniprogram.BaseEvent) {
@@ -65,8 +72,8 @@ Component({
       });
     },
 
-    async onSend() {
-      const text = this.data.inputValue.trim();
+    async onSend(e?: any) {
+      const text = submittedChatText(e, this.data.inputValue);
       if (!text || this.data.loading) return;
       this.setData({ inputValue: "" });
       await this.sendMessage(text);

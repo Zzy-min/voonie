@@ -294,6 +294,8 @@
 }
 
 .card-thumb-wrap {
+  position: relative;
+  overflow: hidden;
   width: 100%;
   height: 220rpx;
   background-color: #F6F0E6;
@@ -302,6 +304,12 @@
 .card-thumb-img {
   width: 100%;
   height: 100%;
+}
+
+.card-thumb-remote {
+  position: absolute;
+  left: 0;
+  top: 0;
 }
 
 .card-info {

@@ -12,6 +12,19 @@ class LLMProvider(Protocol):
     async def complete_json(self, system: str, user: str) -> dict: ...
 
 
+def conversation_messages(system: str, user: str, history: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Keep the only trusted system message separate from bounded dialogue data."""
+    messages = [{"role": "system", "content": system}]
+    for item in history[-20:]:
+        role = item.get("role")
+        content = item.get("content")
+        if role not in ("user", "assistant", "bot") or not isinstance(content, str) or not content.strip():
+            continue
+        messages.append({"role": "assistant" if role == "bot" else role, "content": content[:600]})
+    messages.append({"role": "user", "content": user})
+    return messages
+
+
 class MockLLMProvider:
     async def complete_json(self, system: str, user: str) -> dict:
         if system.startswith("PET_DIARY_SCOPE_INPUT_V1"):
@@ -126,6 +139,10 @@ class OpenAILLMProvider:
         self.client = client
 
     async def complete_json(self, system: str, user: str) -> dict:
+        return await self.complete_chat_json(system, user, [])
+
+    async def complete_chat_json(self, system: str, user: str, history: list[dict[str, str]]) -> dict:
+        messages = conversation_messages(system, user, history)
         async def execute(client: httpx.AsyncClient) -> dict:
             response = await request_with_retry(
                 client,
@@ -134,10 +151,7 @@ class OpenAILLMProvider:
                 headers={"Authorization": f"Bearer {self.settings.OPENAI_API_KEY}"},
                 json={
                     "model": self.settings.DEFAULT_LLM_MODEL,
-                    "messages": [
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": user},
-                    ],
+                    "messages": messages,
                     "response_format": {"type": "json_object"},
                     "temperature": 0.7,
                 },
@@ -157,6 +171,10 @@ class DeepSeekLLMProvider:
         self.mock_fallback = MockLLMProvider()
 
     async def complete_json(self, system: str, user: str) -> dict:
+        return await self.complete_chat_json(system, user, [])
+
+    async def complete_chat_json(self, system: str, user: str, history: list[dict[str, str]]) -> dict:
+        messages = conversation_messages(system, user, history)
         async def execute(client: httpx.AsyncClient) -> dict:
             try:
                 response = await request_with_retry(
@@ -166,10 +184,7 @@ class DeepSeekLLMProvider:
                     headers={"Authorization": f"Bearer {self.settings.DEEPSEEK_API_KEY}"},
                     json={
                         "model": self.settings.DEEPSEEK_MODEL,
-                        "messages": [
-                            {"role": "system", "content": system},
-                            {"role": "user", "content": user},
-                        ],
+                        "messages": messages,
                         "response_format": {"type": "json_object"},
                         "temperature": 0.7,
                     },
