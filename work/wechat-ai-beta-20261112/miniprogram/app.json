@@ -82,11 +82,6 @@
         "path": "skills/diary-review"
       },
       {
-        "name": "mood-records",
-        "description": "打开当前用户心情记录所在的日历页；不推断情绪或提供医疗建议",
-        "path": "skills/mood-records"
-      },
-      {
         "name": "diary-writing",
         "description": "填写个人日记草稿并进入创建流程；用户在小程序中核对、保存或生成",
         "path": "skills/diary-writing"

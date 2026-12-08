@@ -2,7 +2,7 @@
   "apis": [
     {
       "name": "openDiaryReview",
-      "description": "回顾日记的页面入口。仅当用户要求查看自己的日记或心情记录时调用。date只可来自用户明确给出的日期；未说明日期时省略。不会检索或返回记录，不适用于通用问答或外部任务。未登录或请求登录时改用openDiaryLogin。用户拒绝登录/授权时不调用任何接口。",
+      "description": "回顾日记与查看心情记录的页面入口。仅当用户要求查看自己的日记、回忆日历或指定日期/近期心情记录时调用。date只可来自用户明确给出的日期；未说明日期时省略。不会检索或返回记录，不适用于通用问答或外部任务。未登录或请求登录时改用openDiaryLogin。用户拒绝登录/授权时不调用任何接口。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,

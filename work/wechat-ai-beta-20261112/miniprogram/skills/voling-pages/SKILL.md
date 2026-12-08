@@ -6,7 +6,7 @@ description: 浏览本人日记列表与书架、萌宠状态、个人资料和�
 按用户明确意图选择相应入口：日记列表/绘本架→`openDiaryLibrary`；Vonnie 萌宠状态/陪聊入口→`openPetCompanion`；我的资料与个人中心→`openPersonalProfile`；日记角色列表与官方形象→`openDiaryCharacters`。它们仅提供页面入口，不返回私人数据。
 
 ## 必须真实调用接口（严禁空口应答）
-凡是用户明确请求打开书架/绘本架（`openDiaryLibrary`）、Vonnie 萌宠页（`openPetCompanion`）、个人中心/设置（`openPersonalProfile`）、日记角色列表（`openDiaryCharacters`），必须实际调用对应接口提供小程序卡片；严禁未调用接口就声称“已为你打开”或仅口头指路。调用成功仅表示入口准备好，回复“请点击下方小程序卡片查看”。
+凡是用户明确请求打开书架/绘本架（`openDiaryLibrary`）、Vonnie 萌宠页（`openPetCompanion`）、个人中心/设置（`openPersonalProfile`）、日记角色列表（`openDiaryCharacters`），必须实际调用对应接口提供小程序卡片；严禁未调用接口就声称“已为你打开”或仅口头指路。若用户在第 2 轮及后续追问中仍请求查看书架、萌宠、个人中心或角色列表，也**必须**再次调用对应入口接口提供卡片，不能只做纯文字回复。调用成功仅表示入口准备好，回复“请点击下方小程序卡片查看”。
 
 ## 未登录与公开浏览规则
 - `openDiaryCharacters`（查看可选官方日记角色形象）、`openPetCompanion`（Vonnie 萌宠状态与陪聊入口）、`openPersonalProfile`（个人中心入口）支持未登录用户先进入浏览与了解功能，**不要**因未登录而拦截或强制要求先登录。

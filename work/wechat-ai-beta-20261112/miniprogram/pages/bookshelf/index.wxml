@@ -69,7 +69,7 @@
       </view>
       <text class="empty-title">{{failed ? '书架正在静候' : '书架还空空的'}}</text>
       <text class="empty-sub" wx:if="{{failed}}">网络出了点小状况，绘本依然完好珍藏在架上 🐾</text>
-      <text class="empty-sub" wx:else>把今天的日常说给 Vonnie，它会帮你整理成日记和绘本；也可先点上方「回忆日历」或登录后同步历史记录。</text>
+      <text class="empty-sub" wx:else>把今天的日常说给 Vonnie，它会帮你整理成日记和绘本；也可先点上方「回忆日历」按日期翻看。</text>
       <view class="empty-retry" wx:if="{{failed}}" bindtap="onRetry">重新整理书架</view>
     </view>
 

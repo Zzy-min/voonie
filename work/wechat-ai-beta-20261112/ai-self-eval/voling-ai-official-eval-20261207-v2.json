@@ -226,7 +226,7 @@
     },
     {
       "intent": "我没有授权登录，想先看看有哪些可选的官方日记角色形象，或进 Vonnie 萌宠页了解一下功能。",
-      "tags": ["unregistered", "product_service"]
+      "tags": ["unregistered", "public_data"]
     }
   ]
 }
