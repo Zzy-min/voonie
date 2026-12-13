@@ -5,6 +5,7 @@ import {
   polishTranscript,
   confirmVoiceEntry,
   createTextEntry,
+  saveQuickNoteDiary,
   createComicJob,
   uploadDiaryReference,
   diaryDraftKey,
@@ -446,28 +447,41 @@ Page({
     }
     this.setData({ quickSaving: true });
     try {
+      const app = getApp<any>();
+      if (!app?.globalData?.currentUser && typeof app?.initSession === "function") {
+        try { await app.initSession(); } catch {}
+      }
       const scopeKey = diaryDraftKey();
       const savedDraft = readDiaryDraft(scopeKey);
+      const metadata = this.getEntryMetadata();
       const reusableVoice = Boolean(savedDraft.rawTranscript && savedDraft.entryId && !savedDraft.jobId);
       const localId = reusableVoice
         ? savedDraft.localId
         : (savedDraft.localId || ensureIdempotencyKey());
+      let entryId = savedDraft.entryId || localId;
       if (reusableVoice) {
-        await confirmVoiceEntry(savedDraft.entryId, text);
+        const confirmed = await confirmVoiceEntry(savedDraft.entryId, text);
+        entryId = confirmed?.id || entryId;
       } else if (!savedDraft.entryId) {
-        const metadata = this.getEntryMetadata();
-        await createTextEntry(text, metadata.entryDate, metadata.timezone, localId);
+        const created = await createTextEntry(text, metadata.entryDate, metadata.timezone, localId);
+        entryId = created?.id || entryId;
       }
       if (scopeKey !== diaryDraftKey()) throw new Error("账号已切换，请重新打开草稿");
+      const note = saveQuickNoteDiary({
+        entryId,
+        text,
+        entryDate: metadata.entryDate,
+        timezone: metadata.timezone,
+      });
       removeDiaryDraft(scopeKey);
-      invalidateDiaryCache();
       this.setData({ draftText: "", rawTranscript: "", transcribedEntryId: "", references: [], quickSaving: false });
-      wx.showToast({ title: "已保存为轻量记录", icon: "success" });
+      wx.showToast({ title: "已保存文字日记", icon: "success" });
       setTimeout(() => {
-        wx.navigateBack({
+        wx.redirectTo({
+          url: `/pages/diary/index?id=${encodeURIComponent(note.id)}`,
           fail: () => wx.switchTab({ url: "/pages/diary-home/index" }),
         });
-      }, 400);
+      }, 350);
     } catch (err: any) {
       this.setData({ quickSaving: false });
       wx.showToast({ title: err?.message || "保存失败，请重试", icon: "none" });

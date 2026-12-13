@@ -94,6 +94,48 @@ def compatibility_response(job: Job, entry: DiaryEntry | None = None) -> ComicGe
     )
 
 
+def _quick_note_response(entry: DiaryEntry) -> ComicGenerationResponse:
+    """Serialize a text/voice-only DiaryEntry as a ComicGenerationResponse."""
+    text_val = (entry.redacted_text or "").strip()
+    first_line = text_val.splitlines()[0].strip() if text_val else ""
+    title = (first_line[:18] + "…") if len(first_line) > 18 else (first_line or "轻量文字记录")
+    emotion_data = dict(entry.emotion_json or {}) if isinstance(entry.emotion_json, dict) else {}
+    label_zh = str(emotion_data.get("emotion_label_zh") or emotion_data.get("label") or "平静")
+    score = int(emotion_data.get("mood_score") or 6)
+    score = max(1, min(10, score))
+    primary = str(emotion_data.get("primary_emotion") or "relaxed")
+    analysis = str(emotion_data.get("analysis") or "轻记录已温柔收进日记本。")
+    note_id = f"note-{entry.id}"
+    return ComicGenerationResponse(
+        task_id=note_id,
+        job_id=note_id,
+        entry_id=entry.id,
+        title=title,
+        raw_transcript=text_val,
+        organized_diary=text_val,
+        emotion={
+            "primary_emotion": primary,
+            "secondary_emotion": emotion_data.get("secondary_emotion"),
+            "emotion_label_zh": label_zh,
+            "mood_score": score,
+            "emotion_intensity": int(emotion_data.get("emotion_intensity") or 5),
+            "confidence": float(emotion_data.get("confidence") or 0.7),
+            "analysis": analysis,
+        },
+        emotion_curve=[{"label": label_zh, "intensity": score, "evidence": text_val[:40] or title}],
+        key_quote=first_line[:60] or None,
+        panels=[],
+        composite_comic_url=None,
+        companion_note="已记录为轻量文字日记。",
+        created_at=utc_isoformat(entry.entry_date or entry.created_at) or datetime.now(timezone.utc).isoformat(),
+        edit_version=0,
+        entry_date=utc_isoformat(entry.entry_date),
+        timezone=entry.timezone,
+        updated_at=utc_isoformat(entry.updated_at),
+        reference_images=[],
+    )
+
+
 async def diary_entry_for_job(job: Job, db: AsyncSession) -> DiaryEntry | None:
     entry_id = (job.result_json or {}).get("entry_id") or (job.request_json or {}).get("entry_id")
     return await db.get(DiaryEntry, entry_id) if entry_id else None
@@ -196,16 +238,40 @@ async def list_diaries(
         )
         .where(Job.user_id == current_user.id, Job.status == "done")
         .order_by(Job.created_at.desc(), Job.id.desc())
-        .offset(offset)
     )
     if start_date is not None:
         statement = statement.where(DiaryEntry.entry_date >= start_date)
     if end_date is not None:
         statement = statement.where(DiaryEntry.entry_date <= end_date)
-    if limit is not None:
-        statement = statement.limit(limit)
     rows = (await db.execute(statement)).all()
-    return [compatibility_response(job, entry) for job, entry in rows]
+    items = [compatibility_response(job, entry) for job, entry in rows]
+
+    # Include confirmed text/voice-only quick notes that do not have a DiaryArtifact yet.
+    artifact_entry_ids = select(DiaryArtifact.entry_id).where(
+        DiaryArtifact.user_id == current_user.id,
+        DiaryArtifact.entry_id.is_not(None),
+    )
+    note_stmt = (
+        select(DiaryEntry)
+        .where(
+            DiaryEntry.user_id == current_user.id,
+            DiaryEntry.status == "confirmed",
+            ~DiaryEntry.id.in_(artifact_entry_ids),
+        )
+        .order_by(DiaryEntry.entry_date.desc(), DiaryEntry.created_at.desc())
+    )
+    if start_date is not None:
+        note_stmt = note_stmt.where(DiaryEntry.entry_date >= start_date)
+    if end_date is not None:
+        note_stmt = note_stmt.where(DiaryEntry.entry_date <= end_date)
+    note_rows = (await db.scalars(note_stmt)).all()
+    items.extend(_quick_note_response(entry) for entry in note_rows)
+    items.sort(key=lambda item: item.entry_date or item.created_at, reverse=True)
+    if offset:
+        items = items[offset:]
+    if limit is not None:
+        items = items[:limit]
+    return items
 
 
 @router.get("/{job_id}", response_model=ComicGenerationResponse)
@@ -214,6 +280,17 @@ async def get_diary(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    if job_id.startswith("note-"):
+        entry = await db.scalar(
+            select(DiaryEntry).where(
+                DiaryEntry.id == job_id[5:],
+                DiaryEntry.user_id == current_user.id,
+                DiaryEntry.status == "confirmed",
+            )
+        )
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Diary not found")
+        return _quick_note_response(entry)
     job = await db.scalar(
         select(Job)
         .join(DiaryArtifact, DiaryArtifact.job_id == Job.id)
@@ -233,6 +310,24 @@ async def edit_diary(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    if job_id.startswith("note-"):
+        entry = await db.scalar(
+            select(DiaryEntry).where(
+                DiaryEntry.id == job_id[5:],
+                DiaryEntry.user_id == current_user.id,
+                DiaryEntry.status == "confirmed",
+            )
+        )
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Diary not found")
+        await review_text(request, current_user, f"{payload.title}\n{payload.content}")
+        entry.redacted_text = payload.content
+        await db.commit()
+        await db.refresh(entry)
+        resp = _quick_note_response(entry)
+        resp.title = payload.title
+        resp.edit_version = payload.expected_version + 1
+        return resp
     job = await db.scalar(
         select(Job)
         .join(DiaryArtifact, DiaryArtifact.job_id == Job.id)
@@ -274,6 +369,20 @@ async def delete_diary(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    if job_id.startswith("note-"):
+        entry = await db.scalar(select(DiaryEntry).where(DiaryEntry.id == job_id[5:], DiaryEntry.user_id == current_user.id))
+        if entry is None:
+            raise HTTPException(status_code=404, detail="Diary not found")
+        references = list((await db.scalars(select(DiaryReference).where(
+            DiaryReference.entry_id == entry.id,
+            DiaryReference.user_id == current_user.id,
+        ))).all())
+        for reference in references:
+            request.app.state.storage.delete(reference.media_key)
+        request.app.state.storage.delete(entry.audio_key)
+        await db.delete(entry)
+        await db.commit()
+        return
     job = await db.scalar(select(Job).where(Job.id == job_id, Job.user_id == current_user.id))
     if job is None:
         raise HTTPException(status_code=404, detail="Diary not found")

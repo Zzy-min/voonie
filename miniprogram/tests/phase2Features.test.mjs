@@ -65,8 +65,8 @@ test("subscribe helper handles unconfigured, accepted, and rejected states clean
 test("pages/record onSaveQuickNote saves lightweight entry without calling createComicJob", async () => {
   const storage = new Map();
   const createdEntries = [];
+  const savedQuickNotes = [];
   const comicJobs = [];
-  let cacheInvalidated = false;
 
   const wxMock = {
     getStorageSync: (k) => storage.get(k),
@@ -74,6 +74,7 @@ test("pages/record onSaveQuickNote saves lightweight entry without calling creat
     removeStorageSync: (k) => storage.delete(k),
     showToast: () => {},
     showShareMenu: () => {},
+    redirectTo: () => {},
     navigateBack: () => {},
     switchTab: () => {},
     getMenuButtonBoundingClientRect: () => ({ top: 24, height: 32, left: 280 }),
@@ -89,6 +90,10 @@ test("pages/record onSaveQuickNote saves lightweight entry without calling creat
       createdEntries.push({ text, entryDate, timezone, localId });
       return { id: "entry-quick-1" };
     },
+    saveQuickNoteDiary: (params) => {
+      savedQuickNotes.push(params);
+      return { id: `note-${params.entryId}` };
+    },
     createComicJob: async (...args) => {
       comicJobs.push(args);
       return { job_id: "should-not-run" };
@@ -101,19 +106,72 @@ test("pages/record onSaveQuickNote saves lightweight entry without calling creat
     getCurrentUser: async () => ({ id: "u1", nickname: "Voling" }),
     getActiveCharacterId: () => "xia",
     findJobByKey: async () => null,
-    invalidateDiaryCache: () => { cacheInvalidated = true; },
+    invalidateDiaryCache: () => {},
     registerLocalRecording: () => {},
   };
 
-  const page = loadMiniProgram("pages/record/index.ts", { wx: wxMock, api: apiStub, app: { globalData: {} } });
+  const page = loadMiniProgram("pages/record/index.ts", { wx: wxMock, api: apiStub, app: { globalData: { currentUser: { id: "u1" } } } });
   page.setData({ draftText: "今晚的风很舒服，简单记一笔就睡觉。" });
   await page.onSaveQuickNote();
 
   assert.equal(createdEntries.length, 1);
   assert.equal(createdEntries[0].text, "今晚的风很舒服，简单记一笔就睡觉。");
   assert.equal(comicJobs.length, 0);
-  assert.equal(cacheInvalidated, true);
+  assert.equal(savedQuickNotes.length, 1);
+  assert.equal(savedQuickNotes[0].entryId, "entry-quick-1");
   assert.equal(page.data.draftText, "");
+});
+
+test("saveQuickNoteDiary keeps quick note visible in listDiaries even if server list omits it", async () => {
+  const storage = new Map([
+    ["voonie_access_token", "tok"],
+    ["voling_session_user", "u1"],
+  ]);
+  const files = new Map();
+  const wxMock = {
+    env: { USER_DATA_PATH: "/user" },
+    getStorageSync: (k) => storage.get(k),
+    setStorageSync: (k, v) => storage.set(k, v),
+    removeStorageSync: (k) => storage.delete(k),
+    getFileSystemManager: () => ({
+      readFileSync: (p) => { if (!files.has(p)) throw new Error("ENOENT"); return files.get(p); },
+      writeFileSync: (p, v) => files.set(p, v),
+      renameSync: (a, b) => { files.set(b, files.get(a)); files.delete(a); },
+      unlinkSync: (p) => files.delete(p),
+      statSync: (p) => ({ size: (files.get(p) || "").length || 128 }),
+      readdirSync: () => [],
+    }),
+    request: ({ url, method, success }) => {
+      if (url.endsWith("/api/v1/diaries") && (!method || method === "GET")) {
+        success({ statusCode: 200, data: [] });
+        return;
+      }
+      if (url.includes("/api/v1/diaries/note-") && method === "DELETE") {
+        success({ statusCode: 404, data: { detail: "Not Found" } });
+        return;
+      }
+      success({ statusCode: 200, data: {} });
+    },
+  };
+
+  const api = loadMiniProgram("utils/api.ts", { wx: wxMock, rawModule: true });
+  const saved = api.saveQuickNoteDiary({
+    entryId: "e-quick-9",
+    text: "晚风很温柔，记一笔。",
+    entryDate: "2026-12-13T12:00:00Z",
+    timezone: "Asia/Shanghai",
+  });
+  assert.equal(saved.id, "note-e-quick-9");
+
+  const list = await api.listDiaries(true);
+  assert.equal(list.some((d) => d.id === "note-e-quick-9"), true);
+
+  const detail = await api.getDiaryDetail("note-e-quick-9");
+  assert.equal(detail.full_content, "晚风很温柔，记一笔。");
+
+  await api.deleteDiary("note-e-quick-9");
+  const afterDelete = await api.listDiaries(true);
+  assert.equal(afterDelete.some((d) => d.id === "note-e-quick-9"), false);
 });
 
 test("weeklyLetterLocal builds weekly letter and companion growth from local diaries", () => {

@@ -6,7 +6,7 @@ import { createLocalMediaStore } from "./localMediaStore";
 import { readDiaryDraft } from "./draftStorage";
 import { ApiError } from "./apiTypes";
 import { decodeJwtPayload } from "./apiJwt";
-import { mapDiary } from "./apiAdapter";
+import { formatDateLabel, mapDiary } from "./apiAdapter";
 import { buildLocalCompanionGrowth, buildLocalWeeklyLetter } from "./weeklyLetterLocal";
 export { ApiError } from "./apiTypes";
 export type {
@@ -847,6 +847,44 @@ export async function createTextEntry(
   return { id: res.id, text: res.redacted_text || content };
 }
 
+export function saveQuickNoteDiary(params: {
+  entryId: string;
+  text: string;
+  entryDate?: string;
+  timezone?: string;
+}): DiaryItem {
+  const scope = getSessionScope();
+  const cleanText = String(params.text || "").trim();
+  const firstLine = (cleanText.split(/\r?\n/)[0] || cleanText).trim();
+  const title = firstLine ? (firstLine.length > 18 ? `${firstLine.slice(0, 18)}…` : firstLine) : "轻量文字记录";
+  const createdIso = params.entryDate || nowIsoDate();
+  const tz = params.timezone || localTimezone();
+  const id = params.entryId.startsWith("note-") ? params.entryId : `note-${params.entryId}`;
+  const item: DiaryItem = {
+    id,
+    entry_id: params.entryId,
+    title,
+    summary: cleanText.replace(/\s+/g, " ").trim().slice(0, 80),
+    mood: "平静",
+    full_content: cleanText,
+    created_at: createdIso,
+    entry_date: createdIso,
+    timezone: tz,
+    date_label: formatDateLabel(createdIso),
+    panels: [],
+    tags: ["仅存文字"],
+    edit_version: 1,
+  };
+  if (scope) {
+    localDiaryStore.save(scope, item);
+  }
+  invalidateDiaryCache();
+  if (scope) {
+    notifyDiaryUpdate(scope, item.id);
+  }
+  return item;
+}
+
 export async function createComicJob(
   entryId: string,
   idempotencyKey = ensureIdempotencyKey(),
@@ -1052,12 +1090,13 @@ function refreshDiaries(scope: string): Promise<DiaryItem[]> {
   diaryRefreshAt.set(`${scope}:list`, Date.now());
   const promise = fetchDiaryList().then((data) => {
     if (scope !== getSessionScope() || version !== diaryCacheRevision) throw new ApiError(0, "stale_session", "页面数据已更新，请重试");
-    diaryListCache = { scope, expires: Date.now() + 30000, data };
     const saved = localDiaryStore.saveList(scope, data);
+    const merged = (localDiaryStore.list(scope) as DiaryItem[] | null) || data;
+    diaryListCache = { scope, expires: Date.now() + 30000, data: merged };
     if (saved) reconcileMediaPins(scope);
     diarySyncLabels.set(scope, saved ? "" : "已同步，本机保存失败；请检查可用空间");
     notifyDiaryUpdate(scope);
-    return data;
+    return merged;
   }).catch((error) => {
     if (scope === getSessionScope() && version === diaryCacheRevision) {
       diarySyncLabels.set(scope, recoverableReadError(error) ? "当前显示本机副本，联网后同步" : "同步未完成，请检查登录状态");
@@ -1087,6 +1126,9 @@ export async function getDiaryDetail(id: string, force = false): Promise<DiaryIt
   const scope = getSessionScope();
   if (!scope) throw new ApiError(401, "unauthorized", "请先建立登录会话");
   const local = localDiaryStore.get(scope, id) as DiaryItem | null;
+  if (id.startsWith("note-") && local) {
+    return local;
+  }
   if (!force && local) {
     if (Date.now() - (diaryRefreshAt.get(`${scope}:${id}`) || 0) >= 30000) {
       diarySyncLabels.set(scope, "已显示本机副本，正在同步");
@@ -1136,7 +1178,27 @@ export async function updateDiary(
   payload: { title: string; content: string; expected_version: number }
 ): Promise<DiaryItem> {
   const scope = getSessionScope();
-  const raw = await request<RawComicDiary>(`/api/v1/diaries/${id}`, { method: "PUT", data: payload });
+  let raw: RawComicDiary;
+  try {
+    raw = await request<RawComicDiary>(`/api/v1/diaries/${id}`, { method: "PUT", data: payload });
+  } catch (err: any) {
+    const local = localDiaryStore.get(scope, id) as DiaryItem | null;
+    if (id.startsWith("note-") && local && err?.status === 404) {
+      const updated: DiaryItem = {
+        ...local,
+        title: payload.title,
+        full_content: payload.content,
+        summary: payload.content.replace(/\s+/g, " ").trim().slice(0, 80),
+        edit_version: (local.edit_version || 1) + 1,
+        updated_at: nowIsoDate(),
+      };
+      invalidateDiaryCache();
+      localDiaryStore.save(scope, updated);
+      notifyDiaryUpdate(scope, id);
+      return updated;
+    }
+    throw err;
+  }
   if (scope !== getSessionScope()) throw new ApiError(0, "stale_session", "账号已切换");
   invalidateDiaryCache();
   const diary = mapDiary(raw);
@@ -1146,7 +1208,11 @@ export async function updateDiary(
 
 export async function deleteDiary(id: string): Promise<void> {
   const scope = getSessionScope();
-  await request(`/api/v1/diaries/${id}`, { method: "DELETE" });
+  try {
+    await request(`/api/v1/diaries/${id}`, { method: "DELETE" });
+  } catch (err: any) {
+    if (!(id.startsWith("note-") && err?.status === 404)) throw err;
+  }
   if (scope !== getSessionScope()) throw new ApiError(0, "stale_session", "账号已切换");
   invalidateDiaryCache();
   const removed = localDiaryStore.remove(scope, id);
