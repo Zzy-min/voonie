@@ -10,7 +10,7 @@ Completes all remaining code deliverables identified in `voling_2026.html` (buil
 3. **Weekly Memory Letter, Vonnie Light Growth & Subscribe Notification**:
    - Add `backend/app/services/weekly_letter_service.py` + `GET /api/v1/pet/weekly-letter` and `GET /api/v1/pet/companion-growth` in `pet_router.py`.
    - Add `miniprogram/utils/subscribe.ts`, config-driven flags in `miniprogram/utils/featureFlags.ts`, `getWeeklyLetter` / `getCompanionGrowth` in `api.ts`/`apiTypes.ts`, weekly-letter + growth UI in `pages/pet/index.*`, and `"完成后通知我"` subscribe trigger in `pages/generation/index.*`.
-4. **Phase 3 Infrastructure (Hardware Router + Tier Usage Quota)**:
+4. **Phase 3 Infrastructure (Hardware Router)**:
    - Mount `hardware.router` in `backend/app/main.py` (gated by `HARDWARE_ENABLED`).
-   - Add `backend/app/services/usage_quota.py` (`free` / `plus` / `pro` tiers with unlimited quick notes).
+   - Membership, WeChat Store, and paid consumption/quota features are intentionally deferred per user decision and not added to the codebase yet.
    - Note: Seedream 5.0 Flash identity cache decoupling (`ArkImageProvider` + `test_flash_identity_flow.py`) is already implemented and passing (`16/16`).

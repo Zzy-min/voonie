@@ -3,27 +3,7 @@ from fastapi.testclient import TestClient
 
 from voonie.backend.app.core.config import Settings
 from voonie.backend.app.main import create_app
-from voonie.backend.app.services.usage_quota import evaluate_generation_quota, get_tier_policy
 from voonie.backend.app.services.weekly_letter_service import compute_companion_growth
-
-
-def test_usage_quota_keeps_quick_notes_unlimited_and_caps_illustrations():
-    free_ok = evaluate_generation_quota("free", 2)
-    assert free_ok["quick_note_unlimited"] is True
-    assert free_ok["allowed"] is True
-    assert free_ok["remaining"] == 4
-
-    free_exhausted = evaluate_generation_quota("free", 6)
-    assert free_exhausted["allowed"] is False
-    assert free_exhausted["remaining"] == 0
-
-    plus = get_tier_policy("plus")
-    assert plus.monthly_illustration_limit == 45
-    assert plus.max_panels_per_diary == 4
-
-    pro = evaluate_generation_quota("pro", 10)
-    assert pro["allowed"] is True
-    assert pro["max_panels_per_diary"] == 5
 
 
 def test_companion_growth_stages_and_streaks():
