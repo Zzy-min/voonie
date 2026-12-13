@@ -3,7 +3,7 @@ import { invalidateDiaryCache, cancelJob, diaryDraftKey, waitForJob, listDiaries
 import { getNavInfo } from "../../utils/nav";
 import { readDiaryDraft, removeDiaryDraft, writeDiaryDraft } from "../../utils/draftStorage";
 import { enableHomeShareMenu, homeShareHandlers } from "../../utils/homeShare";
-import { requestDiaryReadySubscribe } from "../../utils/subscribe";
+import { requestDiaryReadySubscribe } from "./subscribe";
 
 Page({
   ...homeShareHandlers,

@@ -1,5 +1,5 @@
-// utils/subscribe.ts - 绘本生成完成一次性订阅消息引导
-import { DIARY_READY_SUBSCRIBE_TMPL_ID } from "./featureFlags";
+// pages/generation/subscribe.ts - 绘本生成完成一次性订阅消息引导
+import { DIARY_READY_SUBSCRIBE_TMPL_ID } from "../../utils/featureFlags";
 
 export interface SubscribeResult {
   requested: boolean;

@@ -34,7 +34,7 @@ test("bookshelf, diary, and index WXML enable lazy-load on feed/detail images", 
 });
 
 test("subscribe helper handles unconfigured, accepted, and rejected states cleanly", async () => {
-  const filePath = path.join(root, "utils/subscribe.ts");
+  const filePath = path.join(root, "pages/generation/subscribe.ts");
   const js = ts.transpileModule(fs.readFileSync(filePath, "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText;
@@ -43,7 +43,7 @@ test("subscribe helper handles unconfigured, accepted, and rejected states clean
     module: mod,
     exports: mod.exports,
     require: (spec) => {
-      if (spec === "./featureFlags") return { DIARY_READY_SUBSCRIBE_TMPL_ID: "" };
+      if (spec === "../../utils/featureFlags") return { DIARY_READY_SUBSCRIBE_TMPL_ID: "" };
       throw new Error(`Unexpected require: ${spec}`);
     },
   }));
