@@ -48,3 +48,15 @@ class JobStatusResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     finished_at: datetime | None
+
+
+class JobSubscribeRequest(BaseModel):
+    template_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{10,128}$")
+    miniprogram_state: Literal["developer", "trial", "formal"] = "formal"
+
+
+class JobSubscribeResponse(BaseModel):
+    job_id: str
+    subscribed: bool
+    delivered: bool = False
+    reason: str | None = None

@@ -12,8 +12,15 @@ from voonie.backend.app.api.content_review import review_embedded_reference, rev
 from voonie.backend.app.core.exceptions import ApiError
 from voonie.backend.app.db.models import DailyDiary, Job, User
 from voonie.backend.app.db.session import get_db
-from voonie.backend.app.schemas.jobs import ComicJobRequest, JobQueuedResponse, JobStatusResponse
+from voonie.backend.app.schemas.jobs import (
+    ComicJobRequest,
+    JobQueuedResponse,
+    JobStatusResponse,
+    JobSubscribeRequest,
+    JobSubscribeResponse,
+)
 from voonie.backend.app.services.guest_generation_limit import require_guest_generation_slot
+from voonie.backend.app.services.wechat_subscribe import send_diary_ready_notification
 from voonie.backend.app.workers.comic_job import run_inline_comic_job
 
 
@@ -224,6 +231,76 @@ async def get_job(
     db: AsyncSession = Depends(get_db),
 ) -> JobStatusResponse:
     return serialize_job(await owned_job(db, job_id, current_user.id))
+
+
+@router.post("/{job_id}/subscribe", response_model=JobSubscribeResponse)
+async def subscribe_job_notification(
+    job_id: str,
+    body: JobSubscribeRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> JobSubscribeResponse:
+    job = await owned_job(db, job_id, current_user.id)
+    settings = request.app.state.settings
+    template_id = (body.template_id or settings.WECHAT_DIARY_READY_TEMPLATE_ID or "").strip()
+    if not template_id:
+        return JobSubscribeResponse(job_id=job.id, subscribed=False, reason="template_unconfigured")
+    if not current_user.wechat_openid:
+        return JobSubscribeResponse(job_id=job.id, subscribed=False, reason="wechat_binding_required")
+    if not settings.WECHAT_APP_ID or not settings.WECHAT_APP_SECRET:
+        return JobSubscribeResponse(job_id=job.id, subscribed=False, reason="wechat_not_configured")
+    if job.status in {"failed", "cancelled"}:
+        return JobSubscribeResponse(job_id=job.id, subscribed=False, reason=f"job_{job.status}")
+
+    if job.status in {"queued", "running"}:
+        updated_req = dict(job.request_json or {})
+        updated_req["subscribe_notification"] = {
+            "template_id": template_id,
+            "miniprogram_state": body.miniprogram_state,
+            "sent": False,
+        }
+        updated = await db.execute(
+            update(Job)
+            .where(Job.id == job_id, Job.user_id == current_user.id, Job.status.in_(("queued", "running")))
+            .values(request_json=updated_req)
+        )
+        await db.commit()
+        if updated.rowcount == 1:
+            return JobSubscribeResponse(job_id=job.id, subscribed=True, delivered=False)
+        await db.refresh(job)
+
+    if job.status == "done":
+        existing = dict((job.request_json or {}).get("subscribe_notification") or {})
+        if existing.get("sent"):
+            return JobSubscribeResponse(
+                job_id=job.id,
+                subscribed=True,
+                delivered=True,
+                reason="already_delivered",
+            )
+        updated_req = dict(job.request_json or {})
+        updated_req["subscribe_notification"] = {
+            "template_id": template_id,
+            "miniprogram_state": body.miniprogram_state,
+            "sent": True,
+        }
+        job.request_json = updated_req
+        await db.commit()
+        title = (job.result_json or {}).get("title") if isinstance(job.result_json, dict) else None
+        ok, err_reason = await send_diary_ready_notification(
+            settings,
+            openid=current_user.wechat_openid,
+            job_id=job.id,
+            title=title,
+            finished_at=job.finished_at,
+            template_id=template_id,
+            miniprogram_state=body.miniprogram_state,
+            client=getattr(request.app.state, "wechat_subscribe_client", None),
+        )
+        return JobSubscribeResponse(job_id=job.id, subscribed=True, delivered=ok, reason=err_reason)
+
+    return JobSubscribeResponse(job_id=job.id, subscribed=False, reason=f"job_{job.status}")
 
 
 @router.post("/{job_id}/cancel", response_model=JobStatusResponse)

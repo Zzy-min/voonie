@@ -282,3 +282,6 @@
   font-weight: 600;
   color: #C96B43;
 }
+.subscribe-tip-btn.subscribed {
+  color: #6E8F6B;
+}

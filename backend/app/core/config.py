@@ -62,6 +62,7 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("WECHAT_APP_SECRET", "WECHAT_MINI_SECRET"),
     )
     WECHAT_LOGIN_TIMEOUT_SECONDS: float = 8.0
+    WECHAT_DIARY_READY_TEMPLATE_ID: str = "yiKuT3wuhrHE9XNL9-dC_c4FBmQZIQG0mp-9cgqNaRk"
     REQUIRE_WECHAT_BINDING: bool = False
 
     BASE_DIR: Path = BACKEND_DIR

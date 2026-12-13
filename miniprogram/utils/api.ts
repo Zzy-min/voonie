@@ -1004,6 +1004,27 @@ export async function uploadDiaryReference(
   });
 }
 
+export interface JobSubscribeResponse {
+  job_id: string;
+  subscribed: boolean;
+  delivered: boolean;
+  reason?: string | null;
+}
+
+export async function registerJobSubscribeNotification(
+  jobId: string,
+  templateId: string,
+  miniprogramState: "developer" | "trial" | "formal" = "formal"
+): Promise<JobSubscribeResponse> {
+  return await request<JobSubscribeResponse>(`/api/v1/jobs/${encodeURIComponent(jobId)}/subscribe`, {
+    method: "POST",
+    data: {
+      template_id: templateId,
+      miniprogram_state: miniprogramState,
+    },
+  });
+}
+
 export async function cancelJob(jobId: string): Promise<JobStatus> {
   return await request<JobStatus>(`/api/v1/jobs/${jobId}/cancel`, { method: "POST" });
 }

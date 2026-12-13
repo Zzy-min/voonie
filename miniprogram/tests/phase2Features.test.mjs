@@ -260,3 +260,72 @@ test("pages/pet onOpenWeeklyLetter renders weekly letter directly into chat with
   assert.equal(msgs[1].letter.title, mockLetter.title);
   assert.equal(page.data.unlockedItem, "暖茶杯");
 });
+
+test("resolveMiniProgramState maps WeChat envVersion to subscribe miniprogram_state", () => {
+  const filePath = path.join(root, "pages/generation/subscribe.ts");
+  const js = ts.transpileModule(fs.readFileSync(filePath, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  const mod = { exports: {} };
+  vm.runInContext(js, vm.createContext({
+    module: mod,
+    exports: mod.exports,
+    require: (spec) => {
+      if (spec === "../../utils/featureFlags") return { DIARY_READY_SUBSCRIBE_TMPL_ID: "tmpl_123" };
+      throw new Error(`Unexpected require: ${spec}`);
+    },
+  }));
+
+  assert.equal(mod.exports.resolveMiniProgramState({ getAccountInfoSync: () => ({ miniProgram: { envVersion: "develop" } }) }), "developer");
+  assert.equal(mod.exports.resolveMiniProgramState({ getAccountInfoSync: () => ({ miniProgram: { envVersion: "trial" } }) }), "trial");
+  assert.equal(mod.exports.resolveMiniProgramState({ getAccountInfoSync: () => ({ miniProgram: { envVersion: "release" } }) }), "formal");
+  assert.equal(mod.exports.resolveMiniProgramState({}), "formal");
+});
+
+test("pages/generation onRequestSubscribe registers accepted subscribe consent with backend", async () => {
+  const registerCalls = [];
+  const toasts = [];
+  const wxMock = {
+    getStorageSync: () => undefined,
+    setStorageSync: () => {},
+    removeStorageSync: () => {},
+    showToast: (opts) => toasts.push(opts.title),
+    showShareMenu: () => {},
+    getMenuButtonBoundingClientRect: () => ({ top: 24, height: 32, left: 280 }),
+    getWindowInfo: () => ({ statusBarHeight: 20, windowWidth: 375 }),
+    getAccountInfoSync: () => ({ miniProgram: { envVersion: "develop" } }),
+    requestSubscribeMessage: ({ tmplIds, success }) => success({ [tmplIds[0]]: "accept" }),
+  };
+
+  let responseToReturn = { job_id: "job-sub-1", subscribed: true, delivered: false, reason: null };
+  const apiStub = {
+    invalidateDiaryCache: () => {},
+    cancelJob: async () => ({}),
+    diaryDraftKey: () => "draft",
+    waitForJob: async () => {},
+    listDiaries: async () => [],
+    getDiaryDetail: async () => ({}),
+    retryJob: async () => ({}),
+    JobCanceledError: class extends Error {},
+    registerJobSubscribeNotification: async (jobId, tmplId, state) => {
+      registerCalls.push({ jobId, tmplId, state });
+      return responseToReturn;
+    },
+  };
+
+  const page = loadMiniProgram("pages/generation/index.ts", { wx: wxMock, api: apiStub });
+  page.setData({ jobId: "job-sub-1" });
+  await page.onRequestSubscribe();
+
+  assert.equal(registerCalls.length, 1);
+  assert.equal(registerCalls[0].jobId, "job-sub-1");
+  assert.equal(registerCalls[0].state, "developer");
+  assert.ok(registerCalls[0].tmplId.length > 10);
+  assert.equal(page.data.subscribed, true);
+
+  responseToReturn = { job_id: "job-sub-2", subscribed: false, delivered: false, reason: "wechat_binding_required" };
+  page.setData({ jobId: "job-sub-2", subscribed: false, subscribing: false });
+  await page.onRequestSubscribe();
+  assert.equal(page.data.subscribed, false);
+  assert.ok(toasts.some((t) => t.includes("微信登录")));
+});

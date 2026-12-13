@@ -1,9 +1,10 @@
 // pages/generation/index.ts
-import { invalidateDiaryCache, cancelJob, diaryDraftKey, waitForJob, listDiaries, getDiaryDetail, retryJob, JobCanceledError } from "../../utils/api";
+import { invalidateDiaryCache, cancelJob, diaryDraftKey, waitForJob, listDiaries, getDiaryDetail, retryJob, registerJobSubscribeNotification, JobCanceledError } from "../../utils/api";
 import { getNavInfo } from "../../utils/nav";
 import { readDiaryDraft, removeDiaryDraft, writeDiaryDraft } from "../../utils/draftStorage";
 import { enableHomeShareMenu, homeShareHandlers } from "../../utils/homeShare";
-import { requestDiaryReadySubscribe } from "./subscribe";
+import { DIARY_READY_SUBSCRIBE_TMPL_ID } from "../../utils/featureFlags";
+import { requestDiaryReadySubscribe, resolveMiniProgramState } from "./subscribe";
 
 Page({
   ...homeShareHandlers,
@@ -19,6 +20,8 @@ Page({
     errorMsg: "",
     draftText: "",
     canceling: false,
+    subscribed: false,
+    subscribing: false,
   },
 
   onLoad(options: Record<string, string | undefined>) {
@@ -150,13 +153,52 @@ Page({
   },
 
   async onRequestSubscribe() {
+    if (this.data.subscribed) {
+      wx.showToast({ title: "已开启提醒，完成后将发微信通知", icon: "none" });
+      return;
+    }
+    if (this.data.subscribing || !this.data.jobId) return;
+
     const res = await requestDiaryReadySubscribe();
-    if (res.accepted) {
-      wx.showToast({ title: "已开启完成提醒", icon: "success" });
-    } else if (res.status === "unconfigured") {
-      wx.showToast({ title: "暂未开通消息模板，请保持页面等待", icon: "none" });
-    } else {
-      wx.showToast({ title: "未开启提醒，可继续在页面等待", icon: "none" });
+    if (!res.accepted) {
+      if (res.status === "unconfigured") {
+        wx.showToast({ title: "暂未开通消息模板，请保持页面等待", icon: "none" });
+      } else {
+        wx.showToast({ title: "未开启提醒，可继续在页面等待", icon: "none" });
+      }
+      return;
+    }
+
+    this.setData({ subscribing: true });
+    try {
+      const resp = await registerJobSubscribeNotification(
+        this.data.jobId,
+        DIARY_READY_SUBSCRIBE_TMPL_ID,
+        resolveMiniProgramState()
+      );
+      if (resp && resp.subscribed) {
+        this.setData({ subscribed: true, subscribing: false });
+        wx.showToast({
+          title: resp.delivered ? "绘本已生成，已发送完成提醒" : "已开启提醒，完成后将发微信通知",
+          icon: "success",
+        });
+      } else if (resp?.reason === "wechat_binding_required") {
+        this.setData({ subscribing: false });
+        wx.showToast({ title: "请先绑定微信登录，才能接收微信通知", icon: "none" });
+      } else if (resp?.reason === "wechat_not_configured") {
+        this.setData({ subscribing: false });
+        wx.showToast({ title: "服务端暂未配置通知，请保持页面等待", icon: "none" });
+      } else {
+        this.setData({ subscribing: false });
+        wx.showToast({ title: "提醒暂未生效，请保持页面等待", icon: "none" });
+      }
+    } catch (err: any) {
+      this.setData({ subscribing: false });
+      if (err && err.status === 404) {
+        wx.showToast({ title: "服务端通知接口尚未更新，请保持页面等待", icon: "none" });
+      } else {
+        wx.showToast({ title: "提醒登记失败，请保持页面等待或重试", icon: "none" });
+      }
     }
   },
 

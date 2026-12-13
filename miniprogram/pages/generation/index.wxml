@@ -73,7 +73,7 @@
     </view>
     <view class="subscribe-tip-row" wx:if="{{!failed}}">
       <text class="subscribe-tip-text">生图通常需要 45–85 秒</text>
-      <text class="subscribe-tip-btn" bindtap="onRequestSubscribe">完成后通知我 ›</text>
+      <text class="subscribe-tip-btn {{subscribed ? 'subscribed' : ''}}" bindtap="onRequestSubscribe">{{subscribed ? '已开启完成提醒 ✓' : (subscribing ? '正在开启…' : '完成后通知我 ›')}}</text>
     </view>
   </view>
 

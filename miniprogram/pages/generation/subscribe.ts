@@ -1,10 +1,26 @@
 // pages/generation/subscribe.ts - 绘本生成完成一次性订阅消息引导
 import { DIARY_READY_SUBSCRIBE_TMPL_ID } from "../../utils/featureFlags";
 
+export type MiniProgramState = "developer" | "trial" | "formal";
+
 export interface SubscribeResult {
   requested: boolean;
   accepted: boolean;
   status: string;
+}
+
+export function resolveMiniProgramState(
+  wxApi: any = typeof wx !== "undefined" ? wx : undefined,
+): MiniProgramState {
+  try {
+    const envVersion = wxApi?.getAccountInfoSync?.()?.miniProgram?.envVersion;
+    if (envVersion === "develop") return "developer";
+    if (envVersion === "trial") return "trial";
+    if (envVersion === "release") return "formal";
+  } catch {
+    // ignore
+  }
+  return "formal";
 }
 
 export function requestDiaryReadySubscribe(
