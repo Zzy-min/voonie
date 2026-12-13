@@ -4,7 +4,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from voonie.backend.app.core.exceptions import ApiError
-from voonie.backend.app.db.models import Job, User
+from voonie.backend.app.db.models import GuestDeviceQuota, Job, User
 
 
 GUEST_GENERATION_LIMIT = 2
@@ -21,6 +21,11 @@ async def require_guest_generation_slot(db: AsyncSession, user: User) -> None:
         .values(guest_generated_count=User.guest_generated_count)
     )
     completed = await db.scalar(select(User.guest_generated_count).where(User.id == user.id)) or 0
+    if user.device_id:
+        quota_used = await db.scalar(
+            select(GuestDeviceQuota.used_count).where(GuestDeviceQuota.device_id == user.device_id)
+        ) or 0
+        completed = max(completed, quota_used)
     active = await db.scalar(
         select(func.count()).select_from(Job).where(
             Job.user_id == user.id,

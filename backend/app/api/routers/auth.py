@@ -20,7 +20,7 @@ from voonie.backend.app.core.security import (
     hash_refresh_token,
     verify_password,
 )
-from voonie.backend.app.db.models import Job, RefreshToken, User
+from voonie.backend.app.db.models import GuestDeviceQuota, Job, RefreshToken, User
 from voonie.backend.app.services.guest_generation_limit import GUEST_GENERATION_JOB_TYPES, GUEST_GENERATION_LIMIT
 from voonie.backend.app.services.guest_account_merge import merge_guest_account
 from voonie.backend.app.db.session import get_db
@@ -419,9 +419,11 @@ async def register_device(
     issued_device_secret: str | None = None
     if user is None:
         issued_device_secret = secrets.token_urlsafe(32)
+        quota = await db.get(GuestDeviceQuota, body.device_id)
         user = User(
             device_id=body.device_id,
             device_secret_hash=hashlib.sha256(issued_device_secret.encode()).hexdigest(),
+            guest_generated_count=int(quota.used_count or 0) if quota else 0,
             memory_opt_in=request.app.state.settings.MEMORY_OPT_IN_DEFAULT,
         )
         db.add(user)

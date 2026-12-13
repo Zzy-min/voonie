@@ -1,7 +1,7 @@
 import math
 import re
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import select
@@ -39,6 +39,30 @@ def excerpt(text: str, terms: list[str], size: int = 600) -> str:
     return ("…" if start else "") + text[start:start + size] + ("…" if start + size < len(text) else "")
 
 
+def resolve_past_date(
+    now: datetime,
+    month: int,
+    day: int,
+    year: int | None = None,
+    tz_name: str = "Asia/Shanghai",
+) -> date:
+    """Resolve an explicit or yearless month/day to the most recent past/current date."""
+    if year is not None:
+        return date(year, month, day)
+    today = (now if now.tzinfo else now.replace(tzinfo=timezone.utc)).astimezone(ZoneInfo(tz_name)).date()
+    candidate_year = today.year
+    while candidate_year >= 1:
+        try:
+            candidate = date(candidate_year, month, day)
+        except ValueError:
+            candidate_year -= 1
+            continue
+        if candidate <= today:
+            return candidate
+        candidate_year -= 1
+    raise ValueError("Invalid date")
+
+
 class MemoryService:
     def __init__(self, embedding_provider: EmbeddingProvider) -> None:
         self.embedding_provider = embedding_provider
@@ -66,7 +90,8 @@ class MemoryService:
         date_match = re.search(r"(?:(\d{4})[年/.-])?(\d{1,2})[月/.-](\d{1,2})(?:日|号)?", query)
         if date_match:
             try:
-                requested_date = datetime(int(date_match[1] or now.year), int(date_match[2]), int(date_match[3])).date().isoformat()
+                year_val = int(date_match[1]) if date_match[1] else None
+                requested_date = resolve_past_date(now, int(date_match[2]), int(date_match[3]), year=year_val).isoformat()
             except ValueError:
                 return []
         else:

@@ -43,6 +43,16 @@ class User(TimestampMixin, Base):
     jobs: Mapped[list[Job]] = relationship(back_populates="user", cascade="all, delete-orphan")
 
 
+class GuestDeviceQuota(Base):
+    __tablename__ = "guest_device_quotas"
+
+    device_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    used_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
 class RefreshToken(TimestampMixin, Base):
     __tablename__ = "refresh_tokens"
 

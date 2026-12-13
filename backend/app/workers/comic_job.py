@@ -278,17 +278,11 @@ async def execute_comic_job(context: dict[str, Any], job_id: str) -> None:
             owner = await session.get(User, job.user_id)
             if owner is not None and owner.wechat_openid is None:
                 owner.guest_generated_count += 1
+            memory_item_id: str | None = None
+            memory_summary = ""
             if owner is not None and owner.memory_opt_in:
                 memory_summary = storyboard.organized_diary[:500]
-                embedding = None
-                if context.get("embedding_provider") is not None:
-                    try:
-                        embedding = await context["embedding_provider"].embed(
-                            f"{storyboard.title} {memory_summary}"
-                        )
-                    except Exception:
-                        embedding = None
-                session.add(MemoryItem(
+                memory_item = MemoryItem(
                     user_id=job.user_id,
                     artifact_id=artifact.id,
                     happened_on=entry.entry_date,
@@ -297,9 +291,28 @@ async def execute_comic_job(context: dict[str, Any], job_id: str) -> None:
                     emotion=storyboard.emotion.emotion_label_zh,
                     mood_score=storyboard.emotion.mood_score,
                     tags_json=["diary"],
-                    embedding=embedding,
-                ))
+                    embedding=None,
+                )
+                session.add(memory_item)
+                await session.flush()
+                memory_item_id = memory_item.id
             await session.commit()
+        if memory_item_id and context.get("embedding_provider") is not None:
+            embedding = None
+            try:
+                embedding = await context["embedding_provider"].embed(
+                    f"{storyboard.title} {memory_summary}"
+                )
+            except Exception:
+                embedding = None
+            if embedding is not None:
+                async with session_factory() as session:
+                    await session.execute(
+                        update(MemoryItem)
+                        .where(MemoryItem.id == memory_item_id)
+                        .values(embedding=embedding)
+                    )
+                    await session.commit()
         logging.getLogger("uvicorn.error").info("job_total_ms=%d", int((time.perf_counter() - started_at) * 1000))
     except PanelRenderingStopped:
         return

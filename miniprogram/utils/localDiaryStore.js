@@ -2,7 +2,7 @@
 function createLocalDiaryStore(storage) {
   const key = (scope) => `voling_local_diaries_v1:${encodeURIComponent(scope)}`;
   const file = (scope) => `${storage.env.USER_DATA_PATH}/diaries-${encodeURIComponent(scope)}.json`;
-  const empty = () => ({ schema: 1, savedAt: 0, listed: false, ids: [], items: {}, pins: {} });
+  const empty = () => ({ schema: 1, savedAt: 0, listed: false, ids: [], items: {}, pins: {}, localIds: {} });
   const overrides = new Map();
   function read(scope) {
     if (!scope) return empty();
@@ -41,12 +41,26 @@ function createLocalDiaryStore(storage) {
     get(scope, id) { return read(scope).items[id] || null; },
     saveList(scope, diaries) {
       const state = read(scope), items = {};
+      const localIds = state.localIds || {};
+      const nextLocalIds = {};
+      const incomingIds = [];
       for (const diary of diaries) if (diary && diary.id) {
+        incomingIds.push(diary.id);
         const previous = state.items[diary.id];
         items[diary.id] = previous && (previous.edit_version || 0) > (diary.edit_version || 0) ? previous : diary;
       }
-      state.ids = diaries.filter((item) => item && item.id).map((item) => item.id);
+      // Preserve locally saved diaries (and their pins) that have not yet appeared in a stale list response.
+      const extraIds = [];
+      for (const id of Object.keys(localIds)) {
+        if (!items[id] && state.items[id]) {
+          items[id] = state.items[id];
+          nextLocalIds[id] = localIds[id];
+          extraIds.push(id);
+        }
+      }
+      state.ids = [...extraIds, ...incomingIds];
       state.items = items; state.listed = true;
+      state.localIds = nextLocalIds;
       state.pins = Object.fromEntries(Object.entries(state.pins).filter(([id]) => items[id]));
       return write(scope, state);
     },
@@ -55,10 +69,14 @@ function createLocalDiaryStore(storage) {
       const state = read(scope), previous = state.items[diary.id];
       if (previous && (previous.edit_version || 0) > (diary.edit_version || 0)) return true;
       state.items[diary.id] = diary;
+      state.localIds = state.localIds || {};
+      state.localIds[diary.id] = true;
+      if (!state.ids.includes(diary.id)) state.ids.unshift(diary.id);
       return write(scope, state);
     },
     remove(scope, id) {
       const state = read(scope); delete state.items[id]; delete state.pins[id];
+      if (state.localIds) delete state.localIds[id];
       state.ids = state.ids.filter((value) => value !== id); return write(scope, state);
     },
     pin(scope, id, enabled) {

@@ -6,8 +6,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from voonie.backend.app.core.exceptions import ApiError
 from voonie.backend.app.db.models import (
     Character, DailyDiary, DiaryArtifact, DiaryEntry, DiaryReference, Feedback,
-    Job, MemoryItem, PetSession, RateLimitCounter, SharePost, ShareReaction,
-    ShareReport, User,
+    GuestDeviceQuota, Job, MemoryItem, PetSession, RateLimitCounter, SharePost,
+    ShareReaction, ShareReport, User,
 )
 
 
@@ -46,6 +46,25 @@ async def merge_guest_account(db: AsyncSession, guest: User, owner: User) -> Non
         entry.local_id = f"merged-guest-{entry.id}"
     await db.flush()
 
+    owner_reactions = set(
+        (await db.execute(select(ShareReaction.post_id, ShareReaction.kind).where(ShareReaction.user_id == owner.id))).all()
+    )
+    if owner_reactions:
+        guest_reactions = await db.scalars(select(ShareReaction).where(ShareReaction.user_id == guest.id))
+        for reaction in guest_reactions:
+            if (reaction.post_id, reaction.kind) in owner_reactions:
+                await db.delete(reaction)
+
+    owner_reports = set(
+        (await db.execute(select(ShareReport.post_id, ShareReport.reason).where(ShareReport.reporter_user_id == owner.id))).all()
+    )
+    if owner_reports:
+        guest_reports = await db.scalars(select(ShareReport).where(ShareReport.reporter_user_id == guest.id))
+        for report in guest_reports:
+            if (report.post_id, report.reason) in owner_reports:
+                await db.delete(report)
+    await db.flush()
+
     for model in (
         Character, Job, DiaryEntry, DiaryReference, DailyDiary, DiaryArtifact,
         MemoryItem, PetSession, Feedback, SharePost, ShareReaction,
@@ -53,6 +72,14 @@ async def merge_guest_account(db: AsyncSession, guest: User, owner: User) -> Non
         await db.execute(update(model).where(model.user_id == guest.id).values(user_id=owner.id))
     await db.execute(update(ShareReport).where(ShareReport.reporter_user_id == guest.id).values(reporter_user_id=owner.id))
     await db.execute(delete(RateLimitCounter).where(RateLimitCounter.user_id == guest.id))
+
+    if guest.device_id:
+        quota = await db.get(GuestDeviceQuota, guest.device_id)
+        guest_used = int(guest.guest_generated_count or 0)
+        if quota is None:
+            db.add(GuestDeviceQuota(device_id=guest.device_id, used_count=guest_used))
+        else:
+            quota.used_count = max(int(quota.used_count or 0), guest_used)
 
     email_to_transfer = guest.email if guest.email and not owner.email else None
     password_to_transfer = guest.password_hash if email_to_transfer else None

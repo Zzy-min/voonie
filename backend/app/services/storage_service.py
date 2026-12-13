@@ -33,10 +33,9 @@ class StorageService:
     def delete(self, file_path: str | Path | None) -> bool:
         if not file_path:
             return False
-        path = Path(file_path)
-        try:
-            path.relative_to(self.base_dir)
-        except ValueError:
+        base = self.base_dir.resolve()
+        path = Path(file_path).resolve()
+        if path == base or not path.is_relative_to(base):
             return False
         if not path.is_file():
             return False

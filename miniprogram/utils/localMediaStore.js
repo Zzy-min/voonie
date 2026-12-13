@@ -2,7 +2,14 @@
 const DEFAULT_BUDGET = 60 * 1024 * 1024;
 function createLocalMediaStore(storage) {
   const key = (scope) => `voling_media_index_v1:${encodeURIComponent(scope)}`;
-  const safePath = (path) => typeof path === "string" && path.startsWith(`${storage.env.USER_DATA_PATH}/media-`) && !path.includes("/../");
+  const safePath = (path) => {
+    if (typeof path !== "string" || path.includes("\\") || path.includes("\0")) return false;
+    const prefix = `${storage.env.USER_DATA_PATH}/`;
+    if (!path.startsWith(`${prefix}media-`)) return false;
+    const rest = path.slice(prefix.length);
+    const segments = rest.split("/");
+    return segments.every((seg) => seg && seg !== "." && seg !== "..");
+  };
   function read(scope) {
     try {
       const value = storage.getStorageSync(key(scope));
