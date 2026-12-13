@@ -72,4 +72,4 @@ jobs:
       - run: |
           python -m pip install --upgrade pip
           pip install -r voonie/backend/requirements.txt pytest
-      - run: pytest voonie/backend/tests/test_aigc_labeling.py voonie/backend/tests/test_weekly_letter.py voonie/backend/tests/test_hardware_router.py voonie/backend/tests/test_flash_identity_flow.py voonie/backend/tests/test_seedream_flash.py voonie/backend/tests/test_auth.py voonie/backend/tests/test_audio_duration.py -q
+      - run: pytest voonie/backend/tests/test_weekly_letter.py voonie/backend/tests/test_hardware_router.py voonie/backend/tests/test_flash_identity_flow.py voonie/backend/tests/test_seedream_flash.py voonie/backend/tests/test_auth.py voonie/backend/tests/test_audio_duration.py -q

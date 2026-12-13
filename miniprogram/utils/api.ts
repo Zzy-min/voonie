@@ -7,6 +7,7 @@ import { readDiaryDraft } from "./draftStorage";
 import { ApiError } from "./apiTypes";
 import { decodeJwtPayload } from "./apiJwt";
 import { mapDiary } from "./apiAdapter";
+import { buildLocalCompanionGrowth, buildLocalWeeklyLetter } from "./weeklyLetterLocal";
 export { ApiError } from "./apiTypes";
 export type {
   UserProfile,
@@ -1261,7 +1262,12 @@ export async function getCompanionGrowth(): Promise<CompanionGrowth | null> {
     return await request<CompanionGrowth>("/api/v1/pet/companion-growth");
   } catch (err) {
     console.warn("getCompanionGrowth fallback:", err);
-    return null;
+    try {
+      const diaries = await listDiaries();
+      return buildLocalCompanionGrowth(diaries);
+    } catch {
+      return buildLocalCompanionGrowth([]);
+    }
   }
 }
 
@@ -1270,7 +1276,12 @@ export async function getWeeklyLetter(days = 7): Promise<WeeklyLetter | null> {
     return await request<WeeklyLetter>(`/api/v1/pet/weekly-letter?days=${encodeURIComponent(String(days))}`);
   } catch (err) {
     console.warn("getWeeklyLetter fallback:", err);
-    return null;
+    try {
+      const diaries = await listDiaries();
+      return buildLocalWeeklyLetter(diaries, days);
+    } catch {
+      return buildLocalWeeklyLetter([], days);
+    }
   }
 }
 

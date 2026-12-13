@@ -115,3 +115,29 @@ test("pages/record onSaveQuickNote saves lightweight entry without calling creat
   assert.equal(cacheInvalidated, true);
   assert.equal(page.data.draftText, "");
 });
+
+test("weeklyLetterLocal builds weekly letter and companion growth from local diaries", () => {
+  const filePath = path.join(root, "utils/weeklyLetterLocal.ts");
+  const js = ts.transpileModule(fs.readFileSync(filePath, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  const mod = { exports: {} };
+  vm.runInContext(js, vm.createContext({ module: mod, exports: mod.exports }));
+
+  const now = new Date(2026, 11, 13, 12, 0, 0);
+  const emptyLetter = mod.exports.buildLocalWeeklyLetter([], 7, now);
+  assert.equal(emptyLetter.entry_count, 0);
+  assert.ok(emptyLetter.letter_body.includes("仅存文字"));
+
+  const sampleDiaries = [
+    { id: "d1", entry_id: "e1", title: "公园热咖啡", summary: "", mood: "开心", full_content: "今天很开心", created_at: "2026-12-13T10:00:00Z", entry_date: "2026-12-13", panels: [] },
+    { id: "d2", entry_id: "e2", title: "夜跑吹风", summary: "", mood: "平静", full_content: "晚风很舒服", created_at: "2026-12-12T10:00:00Z", entry_date: "2026-12-12", panels: [] },
+    { id: "d3", entry_id: "e3", title: "周末烘焙", summary: "", mood: "开心", full_content: "烤了小饼干", created_at: "2026-12-11T10:00:00Z", entry_date: "2026-12-11", panels: [] },
+  ];
+  const letter = mod.exports.buildLocalWeeklyLetter(sampleDiaries, 7, now);
+  assert.equal(letter.entry_count, 3);
+  assert.equal(letter.active_days, 3);
+  assert.equal(letter.dominant_mood, "开心");
+  assert.equal(letter.companion_growth.stage, "陪伴伙伴");
+  assert.ok(letter.companion_growth.unlocked_items.includes("彩虹贴纸"));
+});

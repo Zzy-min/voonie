@@ -2,7 +2,6 @@ from PIL import Image, ImageDraw, ImageFont
 from pathlib import Path
 from typing import List
 from voonie.backend.app.models.schemas import ComicPanel, Storyboard
-from voonie.backend.app.services.aigc_labeling import save_labeled_png
 from voonie.backend.app.services.storage_service import StorageService, storage_service
 
 class ComicComposer:
@@ -88,7 +87,7 @@ class ComicComposer:
         draw.text((margin + 20, footer_y + 45), storyboard.companion_note, fill=(70, 70, 70))
         
         out_file = self.storage.base_dir / f"comic_strip_{output_id or 'preview'}.png"
-        save_labeled_png(canvas, out_file, content_id=output_id or "preview", optimize=True)
+        canvas.save(out_file, format="PNG", optimize=True)
         return out_file
 
 comic_composer = ComicComposer()
