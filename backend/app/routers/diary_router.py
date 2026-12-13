@@ -349,7 +349,11 @@ async def regenerate_panel(
         (item for item in panels if item.panel_no != panel_no and item.image_key and Path(item.image_key).is_file()),
         None,
     )
-    identity_reference = Path(identity_panel.image_key).read_bytes() if identity_panel else None
+    identity_reference = (
+        await asyncio.to_thread(Path(identity_panel.image_key).read_bytes)
+        if identity_panel
+        else None
+    )
     if getattr(request.app.state.image_service.provider, "scene_prompt_required", False):
         source_data = dict(job.request_json or {})
         style = custom_style or source_data.get("custom_style") or request.app.state.settings.STYLE_PRESETS[character.style_preset]

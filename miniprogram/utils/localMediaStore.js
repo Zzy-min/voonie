@@ -10,15 +10,24 @@ function createLocalMediaStore(storage) {
     const segments = rest.split("/");
     return segments.every((seg) => seg && seg !== "." && seg !== "..");
   };
+  const indexCache = new Map();
   function read(scope) {
+    if (!scope) return {};
     try {
       const value = storage.getStorageSync(key(scope));
+      const cached = indexCache.get(scope);
+      if (cached && cached.raw === value) return JSON.parse(JSON.stringify(cached.parsed));
       if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-      return Object.fromEntries(Object.entries(JSON.parse(JSON.stringify(value))).filter(([url, item]) =>
+      const parsed = Object.fromEntries(Object.entries(JSON.parse(JSON.stringify(value))).filter(([url, item]) =>
         item && item.url === url && safePath(item.path) && Number.isFinite(item.bytes) && item.bytes > 0));
+      indexCache.set(scope, { raw: value, parsed: JSON.parse(JSON.stringify(parsed)) });
+      return parsed;
     } catch { return {}; }
   }
-  function write(scope, index) { try { storage.setStorageSync(key(scope), index); return true; } catch { return false; } }
+  function write(scope, index) {
+    indexCache.set(scope, { raw: index, parsed: JSON.parse(JSON.stringify(index)) });
+    try { storage.setStorageSync(key(scope), index); return true; } catch { return false; }
+  }
   function bytes(path) {
     try { return Number(storage.getFileSystemManager().statSync(path).size) || 0; } catch { return 0; }
   }

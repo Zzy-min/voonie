@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 from io import BytesIO
 
@@ -165,22 +166,32 @@ async def upload_reference(
     payload = b"".join(chunks)
     if not payload:
         raise ApiError(400, "empty_image", "Reference image is empty")
-    try:
+
+    need_review = bool(request.app.state.settings.CONTENT_REVIEW_ENABLED and current_user.wechat_openid)
+
+    def _validate_and_convert() -> tuple[int, int, bytes | None]:
         with Image.open(BytesIO(payload)) as image:
-            width, height = image.size
-            if width <= 0 or height <= 0 or width * height > MAX_REFERENCE_PIXELS:
+            w, h = image.size
+            if w <= 0 or h <= 0 or w * h > MAX_REFERENCE_PIXELS:
                 raise ApiError(413, "image_dimensions_too_large", "Reference image dimensions exceed the limit")
             image.verify()
+        reviewed_bytes = None
+        if need_review:
+            with Image.open(BytesIO(payload)) as image:
+                buf = BytesIO()
+                image.convert("RGB").save(buf, format="PNG")
+                reviewed_bytes = buf.getvalue()
+        return w, h, reviewed_bytes
+
+    try:
+        width, height, reviewed_bytes = await asyncio.to_thread(_validate_and_convert)
     except ApiError:
         raise
     except Exception as exc:
         raise ApiError(415, "invalid_image", "Reference image is not a valid image") from exc
-    if request.app.state.settings.CONTENT_REVIEW_ENABLED and current_user.wechat_openid:
-        with Image.open(BytesIO(payload)) as image:
-            reviewed = BytesIO()
-            image.convert("RGB").save(reviewed, format="PNG")
-        await review_image(request, current_user, reviewed.getvalue(), "image/png")
-    saved = request.app.state.storage.save_bytes(payload, suffix=".png")
+    if reviewed_bytes is not None:
+        await review_image(request, current_user, reviewed_bytes, "image/png")
+    saved = await asyncio.to_thread(request.app.state.storage.save_bytes, payload, ".png")
     occupied_slots = {item.slot for item in character.references if item.slot is not None}
     reference_slot = next(slot for slot in range(1, 6) if slot not in occupied_slots)
     reference = CharacterReference(

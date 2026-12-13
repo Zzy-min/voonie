@@ -24,11 +24,25 @@ class StorageService:
 
     def thumbnail(self, path: Path) -> bytes:
         from PIL import Image
+
+        cache_path = path.with_name(f"{path.stem}_thumb.jpg")
+        try:
+            if cache_path.is_file() and cache_path.stat().st_mtime >= path.stat().st_mtime:
+                return cache_path.read_bytes()
+        except OSError:
+            pass
         with Image.open(path) as image:
             image.thumbnail((480, 480), Image.Resampling.LANCZOS)
             output = io.BytesIO()
             image.convert("RGB").save(output, format="JPEG", quality=78)
-            return output.getvalue()
+            data = output.getvalue()
+        try:
+            tmp_path = cache_path.with_suffix(".jpg.tmp")
+            tmp_path.write_bytes(data)
+            tmp_path.replace(cache_path)
+        except OSError:
+            pass
+        return data
 
     def delete(self, file_path: str | Path | None) -> bool:
         if not file_path:
@@ -40,11 +54,21 @@ class StorageService:
         if not path.is_file():
             return False
         path.unlink()
+        thumb_path = path.with_name(f"{path.stem}_thumb.jpg")
+        if thumb_path.is_file() and thumb_path.resolve().is_relative_to(base):
+            try:
+                thumb_path.unlink()
+            except OSError:
+                pass
         return True
 
     def cleanup_expired_files(self, referenced_keys: set[str] | None = None) -> int:
         """无痕零沉淀策略：清除超过 TTL 的临时文件"""
-        referenced_names = {Path(key).name for key in (referenced_keys or set())}
+        referenced_names = set()
+        for key in (referenced_keys or set()):
+            p = Path(key)
+            referenced_names.add(p.name)
+            referenced_names.add(f"{p.stem}_thumb.jpg")
         now = time.time()
         ttl_seconds = self.settings.TEMP_FILE_TTL_HOURS * 3600
         deleted = 0

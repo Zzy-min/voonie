@@ -2,7 +2,6 @@ import asyncio
 import base64
 import io
 import logging
-import threading
 import time
 import uuid
 from pathlib import Path
@@ -31,7 +30,6 @@ class ImageGenService:
         self.provider = provider or get_image_provider(app_settings)
         self.settings = app_settings
         self.storage = storage
-        self._fit_lock = threading.Lock()
         self.identity_cache = IdentityPortraitCache(ttl=min(3600, app_settings.TEMP_FILE_TTL_HOURS * 3600))
 
     async def identity_portrait(self, owner, character, bible, seed, style, version=None):
@@ -129,18 +127,12 @@ class ImageGenService:
             int((time.perf_counter() - provider_started) * 1000), attempts,
         )
         fit_started = time.perf_counter()
-        image_bytes = await asyncio.to_thread(self._fit_serialized, image_bytes, aspect_ratio)
+        image_bytes = await asyncio.to_thread(self._fit_without_crop, image_bytes, aspect_ratio)
         logging.getLogger("uvicorn.error").info("diary_image_fit_ms=%d", int((time.perf_counter() - fit_started) * 1000))
         # Generated output is subject to the image provider's own safeguards.
         # User-supplied images are handled separately at their upload endpoints.
-        path = self.storage.save_bytes(image_bytes, suffix=".png")
+        path = await asyncio.to_thread(self.storage.save_bytes, image_bytes, ".png")
         return path, full_prompt
-
-    def _fit_serialized(self, image_bytes: bytes, aspect_ratio: str) -> bytes:
-        # Keep the existing single-image memory/CPU budget without blocking the
-        # event loop while other diary/voice requests are in flight.
-        with self._fit_lock:
-            return self._fit_without_crop(image_bytes, aspect_ratio)
 
     @staticmethod
     def _fit_without_crop(image_bytes: bytes, aspect_ratio: str) -> bytes:
@@ -155,7 +147,7 @@ class ImageGenService:
             top = (target[1] - image.height) // 2
             canvas.paste(image, (left, top))
             output = io.BytesIO()
-            canvas.save(output, format="PNG", optimize=True)
+            canvas.save(output, format="PNG", compress_level=1)
             return output.getvalue()
 
 image_gen_service = ImageGenService()

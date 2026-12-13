@@ -4,9 +4,12 @@ function createLocalDiaryStore(storage) {
   const file = (scope) => `${storage.env.USER_DATA_PATH}/diaries-${encodeURIComponent(scope)}.json`;
   const empty = () => ({ schema: 1, savedAt: 0, listed: false, ids: [], items: {}, pins: {}, localIds: {} });
   const overrides = new Map();
+  const cache = new Map();
+  const clone = (value) => JSON.parse(JSON.stringify(value));
   function read(scope) {
     if (!scope) return empty();
-    if (overrides.has(scope)) return JSON.parse(JSON.stringify(overrides.get(scope)));
+    if (cache.has(scope)) return clone(cache.get(scope));
+    if (overrides.has(scope)) return clone(overrides.get(scope));
     const valid = (value) => value && value.schema === 1 && Array.isArray(value.ids) && value.items && value.pins;
     let disk;
     try {
@@ -15,13 +18,20 @@ function createLocalDiaryStore(storage) {
     } catch { /* Storage fallback also allows older clients to retain copies. */ }
     try {
       const value = storage.getStorageSync(key(scope));
-      if (valid(value) && (!disk || value.savedAt > disk.savedAt)) return JSON.parse(JSON.stringify(value));
+      if (valid(value) && (!disk || value.savedAt > disk.savedAt)) {
+        const cloned = clone(value);
+        cache.set(scope, cloned);
+        return clone(cloned);
+      }
     } catch {}
-    return disk || empty();
+    const resolved = disk || empty();
+    cache.set(scope, clone(resolved));
+    return resolved;
   }
   function write(scope, value) {
     if (!scope) return false;
     value.savedAt = Math.max(Date.now(), (value.savedAt || 0) + 1);
+    cache.set(scope, clone(value));
     try {
       const fs = storage.getFileSystemManager(), target = file(scope);
       fs.writeFileSync(`${target}.tmp`, JSON.stringify(value), "utf8");
@@ -33,7 +43,7 @@ function createLocalDiaryStore(storage) {
     } catch {
       // Readers choose the newest channel, so an older file cannot resurrect a deletion.
       try { storage.setStorageSync(key(scope), value); overrides.delete(scope); return true; }
-      catch { overrides.set(scope, JSON.parse(JSON.stringify(value))); return false; }
+      catch { overrides.set(scope, clone(value)); return false; }
     }
   }
   return {

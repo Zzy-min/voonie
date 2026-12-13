@@ -4,7 +4,7 @@ from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from voonie.backend.app.db.models import DiaryArtifact, DiaryEntry, Job, MemoryItem, User
@@ -67,6 +67,89 @@ class MemoryService:
     def __init__(self, embedding_provider: EmbeddingProvider) -> None:
         self.embedding_provider = embedding_provider
 
+    async def _fts_candidate_keys(
+        self,
+        db: AsyncSession,
+        user_id: str,
+        lookup_tokens: set[str],
+    ) -> set[str] | None:
+        """Use SQLite FTS5 as a fast pre-filter when available; return None to fall back."""
+        bind = db.get_bind()
+        if bind is None or bind.dialect.name != "sqlite":
+            return None
+        safe_terms = [re.sub(r"[^0-9a-zA-Z\u4e00-\u9fff]", "", t) for t in lookup_tokens]
+        safe_terms = [t for t in safe_terms if t]
+        if not safe_terms:
+            return None
+        try:
+            await db.execute(
+                text(
+                    "CREATE VIRTUAL TABLE IF NOT EXISTS diary_search_fts "
+                    "USING fts5(item_key UNINDEXED, user_id UNINDEXED, token_text)"
+                )
+            )
+            existing_count = await db.scalar(
+                text("SELECT count(*) FROM diary_search_fts WHERE user_id = :uid"),
+                {"uid": user_id},
+            )
+            if not existing_count:
+                rows: list[dict[str, str]] = []
+                entry_rows = (
+                    await db.execute(
+                        select(DiaryEntry.id, DiaryEntry.redacted_text)
+                        .where(DiaryEntry.user_id == user_id, DiaryEntry.status == "confirmed")
+                    )
+                ).all()
+                for eid, rtext in entry_rows:
+                    rows.append({
+                        "k": f"entry:{eid}",
+                        "u": user_id,
+                        "t": " ".join(tokens(rtext or "")),
+                    })
+                art_rows = (
+                    await db.execute(
+                        select(DiaryArtifact.id, DiaryArtifact.entry_id, DiaryArtifact.title, DiaryArtifact.transcript_redacted, DiaryArtifact.emotion_label)
+                        .where(DiaryArtifact.user_id == user_id)
+                    )
+                ).all()
+                for aid, eid, title, tr, emo in art_rows:
+                    key = f"entry:{eid}" if eid else f"artifact:{aid}"
+                    rows.append({
+                        "k": key,
+                        "u": user_id,
+                        "t": " ".join(tokens(f"{title or ''} {tr or ''} {emo or ''}")),
+                    })
+                mem_rows = (
+                    await db.execute(
+                        select(MemoryItem.id, MemoryItem.title, MemoryItem.summary, MemoryItem.emotion)
+                        .where(MemoryItem.user_id == user_id, MemoryItem.artifact_id.is_(None))
+                    )
+                ).all()
+                for mid, title, summary, emo in mem_rows:
+                    rows.append({
+                        "k": f"memory:{mid}",
+                        "u": user_id,
+                        "t": " ".join(tokens(f"{title or ''} {summary or ''} {emo or ''}")),
+                    })
+                if rows:
+                    await db.execute(
+                        text("INSERT INTO diary_search_fts(item_key, user_id, token_text) VALUES (:k, :u, :t)"),
+                        rows,
+                    )
+                else:
+                    return None
+
+            match_expr = " OR ".join(f'"{t}"' for t in safe_terms[:24])
+            matched = (
+                await db.execute(
+                    text("SELECT item_key FROM diary_search_fts WHERE user_id = :uid AND diary_search_fts MATCH :expr"),
+                    {"uid": user_id, "expr": match_expr},
+                )
+            ).scalars().all()
+            return set(matched) if matched else None
+        except Exception:
+            return None
+
     async def search(
         self,
         db: AsyncSession,
@@ -105,6 +188,9 @@ class MemoryService:
         meaningful = re.sub(r"我想|回顾|日记|记录|之前|以前|过去|事情|什么|时候|那天|提到|写了|最新|最近|上次|第一篇|最后一篇|最早|最初|一篇|回忆|我的|我|的|请|帮我", "", query)
         lookup = set(tokens(meaningful))
         latest_only = latest and not lookup
+        fts_keys: set[str] | None = None
+        if lookup and not (earliest or latest or requested_date is not None):
+            fts_keys = await self._fts_candidate_keys(db, user_id, lookup)
         pool: dict[str, dict] = {}
 
         def offer(candidate: dict, key: str, dated: datetime | None, tz: str = "Asia/Shanghai") -> None:
@@ -141,24 +227,28 @@ class MemoryService:
         async for a, entry in await db.stream(artifact_stmt):
             if a.entry_id and (entry is None or entry.status != "confirmed"):
                 continue
+            cand_key = f"entry:{entry.id}" if entry else f"artifact:{a.id}"
+            if fts_keys is not None and cand_key not in fts_keys:
+                continue
             summary = (entry.redacted_text if entry else None) or a.transcript_redacted or a.companion_note or a.title or ""
             offer({"title": a.title or "绘本日记", "summary": summary,
                    "emotion": a.emotion_label or "记录",
                    "text_for_search": f"{a.title} {summary} {a.emotion_label}", "embedding": None},
-                  f"entry:{entry.id}" if entry else f"artifact:{a.id}",
+                  cand_key,
                   entry.entry_date if entry else a.created_at, entry.timezone if entry else "Asia/Shanghai")
 
         entry_stmt = (select(DiaryEntry)
                       .where(DiaryEntry.user_id == user_id, DiaryEntry.status == "confirmed")
                       .order_by(DiaryEntry.entry_date.desc(), DiaryEntry.id).execution_options(yield_per=100))
         async for e in await db.stream_scalars(entry_stmt):
-            text = e.redacted_text or ""
+            text_val = e.redacted_text or ""
             emotion = e.emotion_json.get("label", "记录") if isinstance(e.emotion_json, dict) else "记录"
-            if f"entry:{e.id}" in pool:
+            cand_key = f"entry:{e.id}"
+            if cand_key in pool or (fts_keys is not None and cand_key not in fts_keys):
                 continue
-            offer({"title": f"手帐日记 ({emotion})", "summary": text, "emotion": emotion,
-                   "text_for_search": f"{text} {emotion}", "embedding": None},
-                  f"entry:{e.id}", e.entry_date, e.timezone)
+            offer({"title": f"手帐日记 ({emotion})", "summary": text_val, "emotion": emotion,
+                   "text_for_search": f"{text_val} {emotion}", "embedding": None},
+                  cand_key, e.entry_date, e.timezone)
 
         memory_stmt = (select(MemoryItem).where(MemoryItem.user_id == user_id)
                        .order_by(MemoryItem.happened_on.desc(), MemoryItem.id).execution_options(yield_per=100))
@@ -166,10 +256,13 @@ class MemoryService:
             # Derived memories must not duplicate (or resurrect) their source diary.
             if m.artifact_id:
                 continue
+            cand_key = f"memory:{m.id}"
+            if fts_keys is not None and cand_key not in fts_keys:
+                continue
             offer({"title": m.title or "回忆记录", "summary": m.summary,
                    "emotion": m.emotion or "记录",
                    "text_for_search": f"{m.title} {m.summary} {' '.join(m.tags_json or [])} {m.emotion}",
-                   "embedding": m.embedding}, f"memory:{m.id}", m.happened_on or m.created_at)
+                   "embedding": m.embedding}, cand_key, m.happened_on or m.created_at)
 
         candidates = sorted(pool.values(), key=lambda c: c["rank"], reverse=True)
         if earliest or (latest_only and any(cue in query for cue in ("最新", "最后一篇"))):
