@@ -20,9 +20,36 @@
 
     <block wx:for="{{messages}}" wx:key="id">
       <view class="message user-message" wx:if="{{item.role === 'user'}}"><view class="bubble user-bubble"><text>{{item.content}}</text><view wx:if="{{item.status === 'failed'}}" class="message-retry" data-id="{{item.id}}" bindtap="onRetryMessage">{{item.error || '发送失败'}} · 点按重试</view></view></view>
+      <view class="message vonnie-message" wx:elif="{{item.kind === 'weekly_letter' && item.letter}}">
+        <image class="message-avatar" src="/assets/images/voonie/voonie-avatar.png" mode="aspectFill" />
+        <view class="bubble vonnie-bubble letter-bubble">
+          <view class="letter-head">
+            <text class="letter-badge">本周来信</text>
+            <text class="letter-title">{{item.letter.title}}</text>
+          </view>
+          <view class="letter-stats">
+            <text class="letter-stat">记录 {{item.letter.entry_count}} 篇</text>
+            <text class="letter-stat-dot">·</text>
+            <text class="letter-stat">陪伴 {{item.letter.active_days}} 天</text>
+            <text class="letter-stat-dot">·</text>
+            <text class="letter-stat">主心情 {{item.letter.dominant_mood}}</text>
+          </view>
+          <text class="letter-body" user-select>{{item.letter.letter_body}}</text>
+          <view wx:if="{{item.letter.highlights && item.letter.highlights.length}}" class="letter-highlights">
+            <view class="letter-highlight-item" wx:for="{{item.letter.highlights}}" wx:for-item="hl" wx:key="*this">
+              <text class="letter-bullet">•</text>
+              <text class="letter-highlight-text" user-select>{{hl}}</text>
+            </view>
+          </view>
+          <view class="letter-footer">
+            <text class="letter-closing">{{item.letter.closing_note}}</text>
+            <view wx:if="{{item.letter.entry_count === 0}}" class="letter-cta" bindtap="onChipWriteDiary">去记一笔 ›</view>
+          </view>
+        </view>
+      </view>
       <view class="message vonnie-message" wx:else><image class="message-avatar" src="/assets/images/voonie/voonie-avatar.png" mode="aspectFill" /><view class="bubble vonnie-bubble"><text>{{item.content}}</text></view></view>
     </block>
-    <view wx:if="{{loading}}" class="message vonnie-message"><image class="message-avatar" src="/assets/images/voonie/voonie-avatar.png" mode="aspectFill" /><view class="bubble vonnie-bubble thinking"><text>Vonnie 正在想你说的话…</text></view></view>
+    <view wx:if="{{loading || letterLoading}}" class="message vonnie-message"><image class="message-avatar" src="/assets/images/voonie/voonie-avatar.png" mode="aspectFill" /><view class="bubble vonnie-bubble thinking"><text>{{letterLoading ? 'Vonnie 正在整理本周来信…' : 'Vonnie 正在想你说的话…'}}</text></view></view>
     <view class="chat-bottom-space" />
     <view id="{{bottomAnchorId}}" style="height:1px;" />
     </view>

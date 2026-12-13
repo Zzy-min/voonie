@@ -141,3 +141,64 @@ test("weeklyLetterLocal builds weekly letter and companion growth from local dia
   assert.equal(letter.companion_growth.stage, "陪伴伙伴");
   assert.ok(letter.companion_growth.unlocked_items.includes("彩虹贴纸"));
 });
+
+test("pages/pet onOpenWeeklyLetter renders weekly letter directly into chat without modal", async () => {
+  const storage = new Map();
+  let modalCalls = 0;
+  const mockLetter = {
+    period_days: 7,
+    start_date: "2026-12-07",
+    end_date: "2026-12-13",
+    entry_count: 2,
+    active_days: 2,
+    dominant_mood: "开心",
+    mood_breakdown: { "开心": 2 },
+    highlights: ["2026-12-13：公园热咖啡"],
+    title: "本周 Vonnie 来信（12月7日-12月13日）",
+    letter_body: "这周你一共记录了 2 篇日记。",
+    closing_note: "下周也一起温柔珍藏。",
+    companion_growth: {
+      total_diaries: 2,
+      streak_days: 2,
+      stage: "初遇小狗",
+      unlocked_items: ["暖茶杯"],
+      next_milestone: 3,
+    },
+  };
+
+  const wxMock = {
+    getStorageSync: (k) => storage.get(k),
+    setStorageSync: (k, v) => storage.set(k, v),
+    removeStorageSync: (k) => storage.delete(k),
+    showToast: () => {},
+    showModal: () => { modalCalls += 1; },
+    showShareMenu: () => {},
+    getMenuButtonBoundingClientRect: () => ({ top: 24, height: 32, left: 280 }),
+    getWindowInfo: () => ({ statusBarHeight: 20, windowWidth: 375, windowHeight: 667 }),
+    createSelectorQuery: () => ({
+      select: () => ({ boundingClientRect: () => ({ exec: () => {} }) }),
+    }),
+  };
+
+  const apiStub = {
+    getSessionScope: () => "u-letter-1",
+    chatWithPet: async () => ({ reply: "ok" }),
+    getCompanionGrowth: async () => mockLetter.companion_growth,
+    getPetStatus: async () => ({ status: "ready", greeting: "hi" }),
+    getWeeklyLetter: async () => mockLetter,
+  };
+
+  const page = loadMiniProgram("pages/pet/index.ts", { wx: wxMock, api: apiStub, app: { globalData: { currentUser: { id: "u-letter-1" } } } });
+  page.onLoad();
+  await page.onOpenWeeklyLetter();
+
+  assert.equal(modalCalls, 0);
+  const msgs = page.data.messages || [];
+  assert.equal(msgs.length, 2);
+  assert.equal(msgs[0].role, "user");
+  assert.equal(msgs[0].content, "看看本周来信");
+  assert.equal(msgs[1].role, "pet");
+  assert.equal(msgs[1].kind, "weekly_letter");
+  assert.equal(msgs[1].letter.title, mockLetter.title);
+  assert.equal(page.data.unlockedItem, "暖茶杯");
+});

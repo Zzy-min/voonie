@@ -29,6 +29,28 @@ function createConversationStore(storage, getScope, sender) {
     },
     subscribe(listener) { listeners.add(listener); store.sync(); listener(snapshot()); return () => listeners.delete(listener); },
     clear() { revision += 1; messages = []; pending = false; save(); emit(); },
+    appendLocalExchange(userText, petPayload) {
+      store.sync();
+      const now = Date.now();
+      const nonce = Math.random().toString(36).slice(2, 7);
+      const userContent = normalizeChatInput(userText || "").inputValue.trim();
+      if (userContent) {
+        messages.push({ id: `user-letter-${now}-${nonce}`, role: "user", content: userContent, status: "sent" });
+      }
+      const petMsg = {
+        id: `pet-letter-${now}-${nonce}`,
+        role: "pet",
+        content: String((petPayload && petPayload.content) || ""),
+        kind: (petPayload && petPayload.kind) || "",
+        letter: (petPayload && petPayload.letter) || null,
+        status: "sent",
+      };
+      messages.push(petMsg);
+      messages = messages.slice(-40);
+      save();
+      emit();
+      return petMsg;
+    },
     async send(text, options = {}, retryId) {
       store.sync();
       if (!scope) throw new Error("暂时无法连接，请稍后重试");

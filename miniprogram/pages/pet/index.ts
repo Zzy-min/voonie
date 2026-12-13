@@ -25,6 +25,7 @@ Page({
     inputCursor: 0,
     messages: [] as ChatMsg[],
     loading: false,
+    letterLoading: false,
     petName: "Vonnie",
     greeting: "今天过得怎么样？慢慢说，我在听。",
     petStatus: "ready",
@@ -235,17 +236,37 @@ Page({
   },
 
   async onOpenWeeklyLetter() {
-    const letter = await getWeeklyLetter(7);
+    if (this.data.loading || this.data.letterLoading) return;
+    const app = getApp<any>();
+    if (!app.globalData.currentUser) {
+      try { await app.initSession(); } catch {}
+    }
+    this.setData({ letterLoading: true });
+    this.scrollToLatest();
+    let letter = null;
+    try {
+      letter = await getWeeklyLetter(7);
+    } finally {
+      this.setData({ letterLoading: false });
+    }
     if (!letter) {
       wx.showToast({ title: "暂时没取到本周来信", icon: "none" });
       return;
     }
-    wx.showModal({
-      title: letter.title,
-      content: `${letter.letter_body}\n\n${letter.closing_note}`,
-      showCancel: false,
-      confirmText: "收下了",
+    const content = `${letter.title}\n${letter.letter_body}\n${letter.closing_note}`;
+    petSession.appendLocalExchange("看看本周来信", {
+      content,
+      kind: "weekly_letter",
+      letter,
     });
+    if (letter.companion_growth) {
+      const items = letter.companion_growth.unlocked_items || [];
+      this.setData({
+        companionStage: letter.companion_growth.stage || this.data.companionStage,
+        unlockedItem: items.length ? items[items.length - 1] : this.data.unlockedItem,
+      });
+    }
+    this.scrollToLatest();
   },
 
   onClearChat() {

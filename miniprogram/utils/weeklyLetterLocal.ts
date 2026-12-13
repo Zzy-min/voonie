@@ -145,7 +145,7 @@ export function buildLocalWeeklyLetter(
     mood_breakdown: moodBreakdown,
     highlights,
     title: `本周 Vonnie 来信（${startDate.getMonth() + 1}月${startDate.getDate()}日-${endDate.getMonth() + 1}月${endDate.getDate()}日）`,
-    letter_body: `这周你一共记录了 ${recent.length} 篇日记（陪伴打卡 ${activeDates.size} 天），最常出现的心情是「${dominantMood}」。我帮你挑出了这几天里最值得回味的片段：\n• ${highlights.join("\n• ")}`,
+    letter_body: `这周你一共记录了 ${recent.length} 篇日记（陪伴打卡 ${activeDates.size} 天），最常出现的心情是「${dominantMood}」。Vonnie 帮你挑出了最值得回味的片段：`,
     closing_note: `你和 Vonnie 目前处于「${growth.stage}」阶段，下周也一起把平凡日子温柔珍藏。`,
     companion_growth: growth,
   };
