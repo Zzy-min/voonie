@@ -6,6 +6,7 @@
     "test": "npm run test:miniprogram"
   },
   "devDependencies": {
+    "fast-check": "^4.11.0",
     "typescript": "^5.7.3"
   }
 }
