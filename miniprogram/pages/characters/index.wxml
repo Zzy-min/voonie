@@ -81,4 +81,6 @@
       </view>
     </view>
   </scroll-view>
+
+  <privacy-dialog />
 </view>

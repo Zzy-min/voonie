@@ -1,0 +1,21 @@
+<view class="privacy-mask" wx:if="{{visible}}" catchtouchmove="noop">
+  <view class="privacy-card">
+    <view class="privacy-title">隐私保护指引</view>
+    <view class="privacy-desc">
+      在使用语音记录、选择图片或保存内容前，请阅读并同意
+      <text class="privacy-link" bindtap="onOpenContract">《Voling 日记隐私保护指引》</text>。
+      我们仅在你主动使用对应功能时申请必要权限。
+    </view>
+    <view class="privacy-actions">
+      <button class="privacy-btn privacy-btn--cancel" bindtap="onDisagree">暂不同意</button>
+      <button
+        id="voling-privacy-agree-btn"
+        class="privacy-btn privacy-btn--agree"
+        open-type="agreePrivacyAuthorization"
+        bindagreeprivacyauthorization="onAgree"
+      >
+        同意并继续
+      </button>
+    </view>
+  </view>
+</view>

@@ -4,6 +4,38 @@ import { COMMUNITY_ENABLED } from "./featureFlags";
 import { createLocalDiaryStore } from "./localDiaryStore";
 import { createLocalMediaStore } from "./localMediaStore";
 import { readDiaryDraft } from "./draftStorage";
+import { ApiError } from "./apiTypes";
+import { decodeJwtPayload } from "./apiJwt";
+import { mapDiary } from "./apiAdapter";
+export { ApiError } from "./apiTypes";
+export type {
+  UserProfile,
+  UserPreferences,
+  RawComicDiary,
+  DiaryPanel,
+  DiaryItem,
+  SharePost,
+  CharacterReference,
+  CharacterItem,
+  PublicShareDetail,
+  JobStatus,
+  CompanionGrowth,
+  WeeklyLetter,
+} from "./apiTypes";
+export { decodeJwtPayload } from "./apiJwt";
+export { mapDiary, formatDateLabel } from "./apiAdapter";
+import type {
+  UserProfile,
+  UserPreferences,
+  RawComicDiary,
+  DiaryItem,
+  SharePost,
+  CharacterItem,
+  PublicShareDetail,
+  JobStatus,
+  CompanionGrowth,
+  WeeklyLetter,
+} from "./apiTypes";
 // 严格复用后端契约，支持 Token 自动刷新与错误友好映射
 //
 // 后端真源（见 docs/pi-briefs/2026-09-05-api-integration.md）：
@@ -29,181 +61,6 @@ const GUEST_DEVICE_SECRET_KEY = "voonie_guest_device_secret";
 const ACCESS_TOKEN_KEY = "voonie_access_token";
 const REFRESH_TOKEN_KEY = "voonie_refresh_token";
 const ACTIVE_CHARACTER_KEY = "voling_active_character_id";
-export class ApiError extends Error {
-  status: number;
-  code: string;
-
-  constructor(status: number, code: string, message: string) {
-    super(message);
-    this.status = status;
-    this.code = code;
-  }
-}
-
-export interface UserProfile {
-  id: string;
-  email?: string | null;
-  phone?: string | null;
-  nickname: string;
-  quote?: string;
-  quote_note?: string;
-  created_at?: string;
-  companion_days?: number;
-  wechat_bound?: boolean;
-  guest_generations_remaining?: number | null;
-}
-
-export interface UserPreferences {
-  user_id: string;
-  nickname: string;
-  quote: string;
-  quote_note: string;
-  memory_opt_in: boolean;
-}
-
-// 后端 /diaries 返回的 ComicGenerationResponse（raw）与此处 DiaryItem 字段不一致，
-// 统一经由 mapDiary() 收敛为页面友好结构（契约适配层）。
-export interface RawComicDiary {
-  task_id: string;
-  job_id?: string | null;
-  entry_id?: string | null;
-  title: string;
-  raw_transcript: string;
-  organized_diary: string;
-  emotion: {
-    primary_emotion: string;
-    secondary_emotion?: string | null;
-    emotion_label_zh: string;
-    mood_score: number;
-    emotion_intensity?: number;
-    confidence?: number;
-    analysis: string;
-  };
-  emotion_curve: Array<{ label: string; intensity: number; evidence: string }>;
-  key_quote?: string | null;
-  panels: Array<{
-    panel_id: number;
-    shot_type?: string;
-    scene_desc: string;
-    character_action?: string;
-    narration?: string | null;
-    speech_bubble?: { text: string; bubble_type?: string } | null;
-    sfx?: string | null;
-    image_url?: string | null;
-    source_excerpt?: string;
-    anchor_text?: string;
-  }>;
-  composite_comic_url?: string | null;
-  companion_note: string;
-  created_at: string;
-  edit_version?: number;
-  entry_date?: string | null;
-  timezone?: string | null;
-  updated_at?: string | null;
-  reference_images?: Array<{
-    id: string;
-    image_url: string;
-    reference_type: string;
-    include_in_content: boolean;
-    paragraph_anchor?: string | null;
-  }>;
-}
-
-export interface DiaryPanel {
-  id: string;
-  position: number; // 1 ~ N
-  title: string;
-  scene_prompt: string;
-  narration: string;
-  dialogue?: string;
-  sfx?: string;
-  image_url?: string;
-  source_excerpt?: string;
-  anchor_text?: string;
-}
-
-export interface DiaryItem {
-  id: string;
-  entry_id: string;
-  title: string;
-  summary: string;
-  mood: string;
-  mood_score?: number;
-  secondary_mood?: string;
-  emotion_intensity?: number;
-  emotion_confidence?: number;
-  companion_note?: string;
-  full_content: string;
-  created_at: string;
-  date_label?: string;
-  panels: DiaryPanel[];
-  tags?: string[];
-  is_public?: boolean;
-  edit_version?: number;
-  entry_date?: string;
-  timezone?: string;
-  updated_at?: string;
-  reference_images?: Array<{ id: string; image_url: string; reference_type: string; include_in_content: boolean; paragraph_anchor?: string }>;
-}
-
-export interface SharePost {
-  id: string;
-  artifact_id: string;
-  author: string;
-  caption: string;
-  tags: string[];
-  mood: string;
-  image_url?: string | null;
-  is_public: boolean;
-  hide_date: boolean;
-  created_at: string;
-  likes: number;
-  collects: number;
-  is_liked: boolean;
-  is_collected: boolean;
-  is_owner: boolean;
-}
-
-export interface CharacterReference {
-  id: string;
-  kind: string;
-  media_key: string;
-  width: number;
-  height: number;
-  moderation_status: string;
-}
-
-export interface CharacterItem {
-  id: string;
-  name: string;
-  appearance_prompt: string;
-  style_preset: "chibi_manga" | "warm_watercolor" | "retro_comic";
-  version: number;
-  references: CharacterReference[];
-}
-
-export interface PublicShareDetail {
-  id: string;
-  artifact_id: string;
-  author: string;
-  title: string;
-  content: string;
-  mood: string;
-  image_urls: string[];
-  created_at: string;
-  is_owner: boolean;
-}
-
-// /api/v1/jobs/{id} 的真实返回（JobStatusResponse）
-export interface JobStatus {
-  job_id: string;
-  status: "queued" | "running" | "done" | "failed" | "cancelled";
-  stage: string; // planning | rendering | finalizing | done | failed
-  progress: number; // 0.0 ~ 1.0
-  error?: string | null;
-  result?: any;
-  finished_at?: string | null;
-}
 
 // ==================== 基础辅助 ====================
 
@@ -440,12 +297,8 @@ export function getAccessToken(): string {
 export function setTokens(access: string, refresh?: string) {
   if (access) {
     wx.setStorageSync(ACCESS_TOKEN_KEY, access);
-    try {
-      const raw = access.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-      const bytes = new Uint8Array(wx.base64ToArrayBuffer(raw));
-      const claims = JSON.parse(Array.from(bytes).map((byte) => String.fromCharCode(byte)).join(""));
-      if (claims.sub) setSessionUser(claims.sub);
-    } catch { /* /auth/me establishes the scope for non-JWT development tokens. */ }
+    const claims = decodeJwtPayload(access);
+    if (claims?.sub) setSessionUser(claims.sub);
   }
   if (refresh) wx.setStorageSync(REFRESH_TOKEN_KEY, refresh);
 }
@@ -1403,77 +1256,25 @@ export async function getPetMemories(query?: string): Promise<any[]> {
   }
 }
 
-// ==================== 契约适配层（Raw → DiaryItem） ====================
-function mapDiary(raw: RawComicDiary): DiaryItem {
-  if (!raw || typeof raw !== "object") {
-    return {
-      id: "",
-      entry_id: "",
-      title: "未命名手帐",
-      summary: "",
-      mood: "平静",
-      full_content: "",
-      created_at: "",
-      panels: [],
-      is_public: false,
-    };
+export async function getCompanionGrowth(): Promise<CompanionGrowth | null> {
+  try {
+    return await request<CompanionGrowth>("/api/v1/pet/companion-growth");
+  } catch (err) {
+    console.warn("getCompanionGrowth fallback:", err);
+    return null;
   }
-
-  const rawPanels = Array.isArray(raw.panels) ? raw.panels : [];
-  const panels: DiaryPanel[] = rawPanels.map((p, idx) => ({
-    id: `panel-${(p && p.panel_id) || idx + 1}`,
-    position: (p && p.panel_id) || idx + 1,
-    title: (p && p.scene_desc) || "回忆画面",
-    scene_prompt: `${(p && p.scene_desc) || ""} ${(p && p.character_action) || ""}`.trim(),
-    narration: (p && (p.narration || p.speech_bubble?.text)) || "",
-    dialogue: p && p.speech_bubble ? p.speech_bubble.text : undefined,
-    sfx: p ? p.sfx || undefined : undefined,
-    image_url: p ? p.image_url || undefined : undefined,
-    source_excerpt: p ? p.source_excerpt || undefined : undefined,
-    anchor_text: p ? p.anchor_text || undefined : undefined,
-  }));
-
-  const emotion = (raw.emotion && typeof raw.emotion === "object") ? raw.emotion : ({} as any);
-  const moodLabel = emotion.emotion_label_zh || "平静";
-  const organized = raw.organized_diary || raw.raw_transcript || "";
-
-  return {
-    id: raw.job_id || raw.task_id || "",
-    entry_id: raw.entry_id || raw.task_id || "",
-    title: raw.title || "未命名手帐",
-    summary: emotion.analysis || moodLabel,
-    mood: moodLabel,
-    mood_score: typeof emotion.mood_score === "number" ? emotion.mood_score : undefined,
-    secondary_mood: emotion.secondary_emotion || undefined,
-    emotion_intensity: typeof emotion.emotion_intensity === "number" ? emotion.emotion_intensity : undefined,
-    emotion_confidence: typeof emotion.confidence === "number" ? emotion.confidence : undefined,
-    companion_note: raw.companion_note || undefined,
-    // 编辑、分享和广场都只使用日记正文，不混入 Vonnie 回答或情绪分析。
-    full_content: organized,
-    created_at: raw.created_at || "",
-    date_label: formatDateLabel(raw.created_at),
-    panels,
-    is_public: false, // 后端暂无公开字段时坚持默认私密，避免客户端误判为公开
-    edit_version: typeof raw.edit_version === "number" ? raw.edit_version : 0,
-    entry_date: raw.entry_date || undefined,
-    timezone: raw.timezone || undefined,
-    updated_at: raw.updated_at || undefined,
-    reference_images: (raw.reference_images || []).map((item) => ({
-      id: item.id,
-      image_url: item.image_url,
-      reference_type: item.reference_type,
-      include_in_content: item.include_in_content,
-      paragraph_anchor: item.paragraph_anchor || undefined,
-    })),
-  };
 }
 
-function formatDateLabel(iso?: string): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  const days = ["日", "一", "二", "三", "四", "五", "六"];
-  return `${d.getMonth() + 1}月${d.getDate()}日 · 星期${days[d.getDay()]}`;
+export async function getWeeklyLetter(days = 7): Promise<WeeklyLetter | null> {
+  try {
+    return await request<WeeklyLetter>(`/api/v1/pet/weekly-letter?days=${encodeURIComponent(String(days))}`);
+  } catch (err) {
+    console.warn("getWeeklyLetter fallback:", err);
+    return null;
+  }
 }
+
+// 契约适配层已抽离至 ./apiAdapter.ts
 
 // ==================== 统一网络请求包装 ====================
 

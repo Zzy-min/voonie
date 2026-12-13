@@ -284,6 +284,7 @@
 
 .dock-btn,
 .start-voice-btn,
+.quick-save-btn,
 .send-diary-btn {
   min-height: 96rpx;
   border-radius: 24rpx;
@@ -310,7 +311,7 @@
 .stop-btn.disabled { opacity: .45; }
 
 .start-voice-btn {
-  width: 180rpx;
+  width: 164rpx;
   flex: none;
   background: #e8a74c;
   color: #3e3026;
@@ -320,6 +321,16 @@
 }
 .start-voice-btn image { width: 36rpx; height: 36rpx; }
 .start-voice-btn.disabled { opacity: .45; }
+
+.quick-save-btn {
+  width: 170rpx;
+  flex: none;
+  background: #f5ede2;
+  color: #8f7e6e;
+  border: 1rpx solid #e3d5c3;
+  font-size: 26rpx;
+}
+.quick-save-btn.active { background: #fffaf2; color: #5b4a3d; border-color: #d7b892; }
 
 .send-diary-btn {
   flex: 1;

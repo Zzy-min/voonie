@@ -105,9 +105,14 @@
         <image src="/assets/icons/icon-mic.svg" mode="aspectFit" />
         <text>开始说</text>
       </view>
-      <view class="send-diary-btn {{draftText.length >= 2 && !textSubmitting && !isUploading ? 'active' : ''}}" bindtap="onSubmitText" aria-role="button">
+      <view class="quick-save-btn {{draftText.length >= 2 && !textSubmitting && !isUploading && !quickSaving ? 'active' : ''}}" bindtap="onSaveQuickNote" aria-role="button">
+        <text>{{quickSaving ? '保存中…' : '仅存文字'}}</text>
+      </view>
+      <view class="send-diary-btn {{draftText.length >= 2 && !textSubmitting && !isUploading && !quickSaving ? 'active' : ''}}" bindtap="onSubmitText" aria-role="button">
         <text>{{textSubmitting ? '整理中…' : '整理成日记'}}</text>
       </view>
     </view>
   </view>
+
+  <privacy-dialog />
 </view>

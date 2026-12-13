@@ -4,7 +4,7 @@ import json
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +15,7 @@ from voonie.backend.app.db.models import DiaryArtifact, DiaryEntry, MemoryItem, 
 from voonie.backend.app.db.session import get_db
 from voonie.backend.app.models.schemas import PetChatRequest, PetChatResponse
 from voonie.backend.app.services.pet_agent import PetCompanionAgent
+from voonie.backend.app.services.weekly_letter_service import build_companion_growth, build_weekly_letter
 import logging
 import time
 
@@ -181,3 +182,20 @@ async def get_pet_memories(
         for item in rows
         if not query or query in f"{item.title} {item.summary}"
     ][:10]
+
+
+@router.get("/companion-growth")
+async def get_companion_growth(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await build_companion_growth(db, current_user.id)
+
+
+@router.get("/weekly-letter")
+async def get_weekly_letter(
+    days: int = Query(default=7, ge=1, le=30),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await build_weekly_letter(db, current_user.id, days=days)

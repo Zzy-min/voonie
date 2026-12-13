@@ -1,0 +1,117 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { loadMiniProgram } from "./helpers/loadMiniProgram.mjs";
+
+const require = createRequire(import.meta.url);
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const ts = (() => {
+  try {
+    return require("typescript");
+  } catch {
+    return require(path.resolve(root, "../web-v2/node_modules/typescript"));
+  }
+})();
+
+test("skills/AGENTS.md exists, is under 10KB, and is wired in app.json", () => {
+  const appJson = JSON.parse(fs.readFileSync(path.join(root, "app.json"), "utf8"));
+  assert.equal(appJson.agent.instruction, "skills/AGENTS.md");
+  const agentsPath = path.join(root, appJson.agent.instruction);
+  assert.ok(fs.existsSync(agentsPath));
+  const bytes = fs.statSync(agentsPath).size;
+  assert.ok(bytes > 100 && bytes < 10000, `Unexpected AGENTS.md size: ${bytes}`);
+});
+
+test("bookshelf, diary, and index WXML enable lazy-load on feed/detail images", () => {
+  for (const rel of ["pages/bookshelf/index.wxml", "pages/diary/index.wxml", "pages/index/index.wxml"]) {
+    const wxml = fs.readFileSync(path.join(root, rel), "utf8");
+    assert.ok(wxml.includes('lazy-load="true"'), `${rel} should include lazy-load="true"`);
+  }
+});
+
+test("subscribe helper handles unconfigured, accepted, and rejected states cleanly", async () => {
+  const filePath = path.join(root, "utils/subscribe.ts");
+  const js = ts.transpileModule(fs.readFileSync(filePath, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  const mod = { exports: {} };
+  vm.runInContext(js, vm.createContext({
+    module: mod,
+    exports: mod.exports,
+    require: (spec) => {
+      if (spec === "./featureFlags") return { DIARY_READY_SUBSCRIBE_TMPL_ID: "" };
+      throw new Error(`Unexpected require: ${spec}`);
+    },
+  }));
+
+  const unconfigured = await mod.exports.requestDiaryReadySubscribe({}, "");
+  assert.deepEqual({ ...unconfigured }, { requested: false, accepted: false, status: "unconfigured" });
+
+  const accepted = await mod.exports.requestDiaryReadySubscribe({
+    requestSubscribeMessage: ({ tmplIds, success }) => success({ [tmplIds[0]]: "accept" }),
+  }, "tmpl_123");
+  assert.deepEqual({ ...accepted }, { requested: true, accepted: true, status: "accept" });
+
+  const rejected = await mod.exports.requestDiaryReadySubscribe({
+    requestSubscribeMessage: ({ tmplIds, success }) => success({ [tmplIds[0]]: "reject" }),
+  }, "tmpl_123");
+  assert.deepEqual({ ...rejected }, { requested: true, accepted: false, status: "reject" });
+});
+
+test("pages/record onSaveQuickNote saves lightweight entry without calling createComicJob", async () => {
+  const storage = new Map();
+  const createdEntries = [];
+  const comicJobs = [];
+  let cacheInvalidated = false;
+
+  const wxMock = {
+    getStorageSync: (k) => storage.get(k),
+    setStorageSync: (k, v) => storage.set(k, v),
+    removeStorageSync: (k) => storage.delete(k),
+    showToast: () => {},
+    showShareMenu: () => {},
+    navigateBack: () => {},
+    switchTab: () => {},
+    getMenuButtonBoundingClientRect: () => ({ top: 24, height: 32, left: 280 }),
+    getWindowInfo: () => ({ statusBarHeight: 20, windowWidth: 375 }),
+    getRecorderManager: () => ({ onStart() {}, onPause() {}, onResume() {}, onStop() {}, onError() {}, onFrameRecorded() {} }),
+  };
+
+  const apiStub = {
+    uploadVoiceFile: async () => ({}),
+    polishTranscript: async () => ({}),
+    confirmVoiceEntry: async () => ({}),
+    createTextEntry: async (text, entryDate, timezone, localId) => {
+      createdEntries.push({ text, entryDate, timezone, localId });
+      return { id: "entry-quick-1" };
+    },
+    createComicJob: async (...args) => {
+      comicJobs.push(args);
+      return { job_id: "should-not-run" };
+    },
+    uploadDiaryReference: async () => ({}),
+    diaryDraftKey: () => "voling_diary_draft:u1",
+    ensureIdempotencyKey: () => "idem-quick-1",
+    localTimezone: () => "Asia/Shanghai",
+    nowIsoDate: () => "2026-12-13",
+    getCurrentUser: async () => ({ id: "u1", nickname: "Voling" }),
+    getActiveCharacterId: () => "xia",
+    findJobByKey: async () => null,
+    invalidateDiaryCache: () => { cacheInvalidated = true; },
+    registerLocalRecording: () => {},
+  };
+
+  const page = loadMiniProgram("pages/record/index.ts", { wx: wxMock, api: apiStub, app: { globalData: {} } });
+  page.setData({ draftText: "今晚的风很舒服，简单记一笔就睡觉。" });
+  await page.onSaveQuickNote();
+
+  assert.equal(createdEntries.length, 1);
+  assert.equal(createdEntries[0].text, "今晚的风很舒服，简单记一笔就睡觉。");
+  assert.equal(comicJobs.length, 0);
+  assert.equal(cacheInvalidated, true);
+  assert.equal(page.data.draftText, "");
+});

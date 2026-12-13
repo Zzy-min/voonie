@@ -2,6 +2,8 @@
 import { bindPhoneIdentity, getCurrentUser, loginUser, registerUser, loginWithWeChatCode } from "../../utils/api";
 import { enableHomeShareMenu, homeShareHandlers } from "../../utils/homeShare";
 
+const { parseHandoff } = require("../../utils/agent-handoff");
+
 Page({
   ...homeShareHandlers,
   data: {
@@ -21,7 +23,33 @@ Page({
     trialExhausted: false,
   },
 
+  agentReturnUrl: "",
+
+  setAgentReturn(query: Record<string, string>) {
+    const entry = parseHandoff({path: "/pages/auth/index", query});
+    if (!entry?.fromAgent) return;
+    const target = parseHandoff({path: entry.returnPage === "bookshelf" ? "/pages/bookshelf/index" : "/pages/calendar/index",
+      query: {fromAgent: "1", ...(entry.date && !entry.returnPage ? {date: entry.date} : {})}});
+    if (target) this.agentReturnUrl = target.url;
+  },
+
+  consumeAgentHandoff() {
+    const state = getApp<any>().globalData.agentHandoffState;
+    const id = typeof this.getPageId === "function" ? this.getPageId() : undefined;
+    const target = state?.take(id, "pages/auth/index");
+    if (target) this.setAgentReturn({fromAgent: "1", ...(target.date ? {date: target.date} : {}), ...(target.returnPage ? {returnPage: target.returnPage} : {})});
+  },
+
+  onShow() { this.consumeAgentHandoff(); },
+  onReady() { this.consumeAgentHandoff(); },
+
+  finishLogin() {
+    if (this.agentReturnUrl) wx.redirectTo({url: this.agentReturnUrl});
+    else wx.switchTab({url: "/pages/index/index"});
+  },
+
   onLoad(options: Record<string, string>) {
+    this.setAgentReturn(options || {});
     enableHomeShareMenu();
     const sys = wx.getSystemInfoSync();
     this.setData({
@@ -123,12 +151,14 @@ Page({
 
       // 2) 交后端换 openid 并签 JWT（微信官方登录，不再是 device 冒充）
       await loginWithWeChatCode(loginRes.code);
-      getApp<any>().globalData.currentUser = await getCurrentUser();
+      const user = await getCurrentUser();
+      if (!user) throw new Error("登录状态未确认，请重新登录");
+      getApp<any>().globalData.currentUser = user;
       wx.hideLoading();
       this.setData({ authAction: "" });
       wx.showToast({ title: "登录成功", icon: "success" });
       setTimeout(() => {
-        wx.switchTab({ url: "/pages/index/index" });
+        this.finishLogin();
       }, 500);
     } catch (err: any) {
       wx.hideLoading();
@@ -175,10 +205,13 @@ Page({
       });
       await loginWithWeChatCode(loginRes.code);
       await bindPhoneIdentity(detail.code);
+      const user = await getCurrentUser();
+      if (!user) throw new Error("登录状态未确认，请重新登录");
+      getApp<any>().globalData.currentUser = user;
       wx.hideLoading();
       this.setData({ authAction: "" });
       wx.showToast({ title: "登录成功", icon: "success" });
-      setTimeout(() => wx.switchTab({ url: "/pages/index/index" }), 500);
+      setTimeout(() => this.finishLogin(), 500);
     } catch (err: any) {
       wx.hideLoading();
       this.setData({ authAction: "" });
@@ -216,7 +249,8 @@ Page({
       }
 
       setTimeout(() => {
-        wx.redirectTo({ url: "/pages/account-security/index?required=1" });
+        const resume = this.agentReturnUrl ? "&agentReturn=" + encodeURIComponent(this.agentReturnUrl) : "";
+        wx.redirectTo({ url: "/pages/account-security/index?required=1" + resume });
       }, 800);
     } catch (err: any) {
       wx.showToast({

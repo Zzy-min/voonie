@@ -1,9 +1,10 @@
-import io
-import base64
 import asyncio
-import threading
+import base64
+import io
 import logging
+import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 from PIL import Image
@@ -16,6 +17,7 @@ from voonie.backend.app.providers.image import (
 )
 from voonie.backend.app.services.storage_service import StorageService, storage_service
 from voonie.backend.app.services.prompt_builder import build_panel_prompt
+from voonie.backend.app.services.aigc_labeling import save_labeled_png
 from voonie.backend.app.services.identity_portrait_cache import IdentityPortraitCache, identity_spec
 
 class ImageGenService:
@@ -154,7 +156,7 @@ class ImageGenService:
             top = (target[1] - image.height) // 2
             canvas.paste(image, (left, top))
             output = io.BytesIO()
-            canvas.save(output, format="PNG", optimize=True)
+            save_labeled_png(canvas, output, content_id=uuid.uuid4().hex, optimize=True)
             return output.getvalue()
 
 image_gen_service = ImageGenService()

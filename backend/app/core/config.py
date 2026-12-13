@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     CONTENT_REVIEW_ENABLED: bool = False
     IMAGE_CONTENT_REVIEW_ENABLED: bool = False
     WECHAT_CONTENT_REVIEW_ENABLED: bool = False
+    HARDWARE_ENABLED: bool = False
+    HARDWARE_SPEECH_ENABLED: bool = False
     ARQ_INLINE: bool = True
     INLINE_JOB_CONCURRENCY: int = Field(default=2, ge=1, le=8)
     COMPAT_WAIT_SECONDS: float = 15.0

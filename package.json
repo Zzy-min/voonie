@@ -1,0 +1,11 @@
+{
+  "name": "voonie-workspace",
+  "private": true,
+  "scripts": {
+    "test:miniprogram": "node --test miniprogram/tests/*.test.mjs",
+    "test": "npm run test:miniprogram"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}

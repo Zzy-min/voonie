@@ -1,0 +1,69 @@
+.privacy-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 48rpx;
+  background: rgba(44, 34, 24, 0.56);
+}
+
+.privacy-card {
+  width: 100%;
+  max-width: 600rpx;
+  padding: 44rpx 36rpx 36rpx;
+  border-radius: 28rpx;
+  background: #FFFDF8;
+  border: 1rpx solid #EDE1D2;
+  box-shadow: 0 20rpx 48rpx rgba(44, 34, 24, 0.18);
+}
+
+.privacy-title {
+  font-size: 34rpx;
+  font-weight: 700;
+  color: #2E231B;
+  text-align: center;
+}
+
+.privacy-desc {
+  margin-top: 22rpx;
+  font-size: 27rpx;
+  line-height: 1.65;
+  color: #5C4E42;
+}
+
+.privacy-link {
+  color: #C96B43;
+  font-weight: 600;
+}
+
+.privacy-actions {
+  display: flex;
+  gap: 20rpx;
+  margin-top: 34rpx;
+}
+
+.privacy-btn {
+  flex: 1;
+  height: 82rpx;
+  line-height: 82rpx;
+  padding: 0;
+  border-radius: 41rpx;
+  font-size: 28rpx;
+  font-weight: 600;
+}
+
+.privacy-btn::after {
+  border: none;
+}
+
+.privacy-btn--cancel {
+  background: #F4EDE4;
+  color: #6B5C4E;
+}
+
+.privacy-btn--agree {
+  background: #D9845B;
+  color: #FFFFFF;
+}

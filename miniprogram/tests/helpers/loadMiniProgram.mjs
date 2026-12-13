@@ -5,7 +5,13 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const ts = require(path.resolve(root, "../web-v2/node_modules/typescript"));
+const ts = (() => {
+  try {
+    return require("typescript");
+  } catch {
+    return require(path.resolve(root, "../web-v2/node_modules/typescript"));
+  }
+})();
 
 export function loadMiniProgram(relative, { wx = {}, app = {}, api, globals = {} } = {}) {
   let definition;

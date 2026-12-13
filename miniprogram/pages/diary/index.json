@@ -2,5 +2,8 @@
   "navigationBarTitleText": "日记手帐",
   "navigationStyle": "custom",
   "enableShareAppMessage": true,
-  "enableShareTimeline": true
+  "enableShareTimeline": true,
+  "usingComponents": {
+    "privacy-dialog": "/components/privacy-dialog/index"
+  }
 }

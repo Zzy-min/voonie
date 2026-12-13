@@ -1,4 +1,5 @@
 // utils/recorder.ts - 微信原生录音管理器与中断保护
+import { ensurePrivacyAuthorized } from "./privacy";
 export interface RecorderCallbacks {
   onStart?: () => void;
   onPause?: () => void;
@@ -112,6 +113,12 @@ export class VoonieRecorder {
     this.isStarting = true;
     this.cancelPendingStart = false;
     this.pendingCallbacks = this.callbacks;
+    const privacyOk = await ensurePrivacyAuthorized();
+    if (!privacyOk) {
+      this.isStarting = false;
+      this.pendingCallbacks = null;
+      throw new Error("permission_denied");
+    }
     // 检查麦克风权限
     return new Promise((resolve, reject) => {
       wx.authorize({

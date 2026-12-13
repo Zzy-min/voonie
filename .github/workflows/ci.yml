@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  miniprogram:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: npm ci
+      - run: npm test
+      - name: Verify main package budget (< 1200 KB) and SKILL.md inclusion
+        run: |
+          node -e '
+          const fs = require("fs"), path = require("path");
+          const cfg = JSON.parse(fs.readFileSync("miniprogram/project.config.json", "utf8"));
+          const app = JSON.parse(fs.readFileSync("miniprogram/app.json", "utf8"));
+          const subRoots = app.subPackages.map(s => s.root + "/");
+          const ignores = cfg.packOptions.ignore;
+          const ignored = (rel) => ignores.some(r => {
+            if (r.type === "folder") return rel === r.value || rel.startsWith(r.value + "/");
+            if (r.type === "file") return rel === r.value;
+            if (r.type === "glob") {
+              const rx = new RegExp("^" + r.value.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*") + "$");
+              return rx.test(rel);
+            }
+            return false;
+          });
+          let mainBytes = 0;
+          const walk = (d) => {
+            for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+              const full = path.join(d, e.name);
+              const rel = path.relative("miniprogram", full).replace(/\\/g, "/");
+              if (e.isDirectory()) { walk(full); continue; }
+              if (ignored(rel) || subRoots.some(r => rel.startsWith(r))) continue;
+              mainBytes += fs.statSync(full).size;
+            }
+          };
+          walk("miniprogram");
+          console.log("Main package size (KB):", (mainBytes / 1024).toFixed(1));
+          if (mainBytes > 1200 * 1024) throw new Error("Main package exceeds 1200 KB");
+          for (const s of app.agent.skills) {
+            const rel = s.path + "/SKILL.md";
+            if (!fs.existsSync(path.join("miniprogram", rel)) || ignored(rel)) {
+              throw new Error("Missing or ignored SKILL.md: " + rel);
+            }
+          }
+          if (app.agent.instruction && (!fs.existsSync(path.join("miniprogram", app.agent.instruction)) || ignored(app.agent.instruction))) {
+            throw new Error("Missing or ignored agent instruction: " + app.agent.instruction);
+          }
+          '
+
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: voonie
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          python -m pip install --upgrade pip
+          pip install -r voonie/backend/requirements.txt pytest
+      - run: pytest voonie/backend/tests/test_aigc_labeling.py voonie/backend/tests/test_weekly_letter_and_quota.py voonie/backend/tests/test_hardware_router.py voonie/backend/tests/test_flash_identity_flow.py voonie/backend/tests/test_seedream_flash.py voonie/backend/tests/test_auth.py voonie/backend/tests/test_audio_duration.py -q

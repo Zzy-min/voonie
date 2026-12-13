@@ -14,10 +14,12 @@ import {
   getCurrentUser,
   getActiveCharacterId,
   findJobByKey,
+  invalidateDiaryCache,
   registerLocalRecording,
 } from "../../utils/api";
 import { getNavInfo } from "../../utils/nav";
-import { readDiaryDraft, writeDiaryDraft } from "../../utils/draftStorage";
+import { ensurePrivacyAuthorized } from "../../utils/privacy";
+import { readDiaryDraft, removeDiaryDraft, writeDiaryDraft } from "../../utils/draftStorage";
 import { paragraphizeTranscript } from "../../utils/transcriptLayout";
 import { createPool } from "../../utils/asyncPool";
 import { normalizeReferences, paragraphAnchor } from "../../utils/referenceDraft";
@@ -29,6 +31,8 @@ const INSPIRATIONS = [
   "今天和朋友吃了好吃的晚餐……",
   "虽然有点累，但坚持完成了一项挑战……",
 ];
+
+const { parseHandoff } = require("../../utils/agent-handoff");
 
 Page({
   ...homeShareHandlers,
@@ -55,6 +59,7 @@ Page({
     showOriginal: false,
     transcribedEntryId: "",
     textSubmitting: false,
+    quickSaving: false,
     draftStorageFailed: false,
     trialLimitReached: false,
     references: [] as Array<{ key: string; path: string; id: string; entryId: string; type: "subject" | "style" | "scene" | "tone" | "combined"; typeLabel: string; includeInContent: boolean; progress: number; status: string; missing: boolean }>,
@@ -79,7 +84,9 @@ Page({
   proposalSource: "",
   draftOwnerKey: "",
 
-  onLoad() {
+  agentDraftQuery: null as any,
+  onLoad(query: Record<string, string> = {}) {
+    this.agentDraftQuery = parseHandoff({path: "/pages/record/index", query});
     enableHomeShareMenu();
     this.pageActive = true;
     const nav = getNavInfo();
@@ -107,6 +114,26 @@ Page({
     this.restoreAudioDraft();
     this.refreshTrialState();
     this.offerPendingGuestDraft();
+    this.consumeAgentHandoff();
+  },
+
+  onReady() { this.consumeAgentHandoff(); },
+
+  consumeAgentHandoff() {
+    const state = getApp<any>().globalData.agentHandoffState;
+    const id = typeof this.getPageId === "function" ? this.getPageId() : undefined;
+    const target = state?.take(id, "pages/record/index") || this.agentDraftQuery;
+    this.agentDraftQuery = null;
+    if (!target) return;
+    const owner = diaryDraftKey();
+    const apply = () => {
+      if (owner !== diaryDraftKey() || this.data.isRecording || this.data.isUploading || this.data.textSubmitting) return;
+      if (target.date) this.setData({targetEntryDate: target.date});
+      if (target.text !== undefined) this.onDraftTextInput({detail:{value:target.text}} as WechatMiniprogram.Input);
+    };
+    if (target.text !== undefined && (this.data.draftText || this.data.tempAudioPath || this.data.references.length)) {
+      wx.showModal({title:"保留当前草稿？",content:"已有未完成内容。是否用这次提供的文字替换草稿？不会生成或提交日记。",confirmText:"替换草稿",cancelText:"保留原稿",success:(result)=>{if(result.confirm) apply();}});
+    } else apply();
   },
 
   offerPendingGuestDraft() {
@@ -408,6 +435,43 @@ Page({
     // Restoration is a user edit and invalidates any outstanding cleanup result.
     this.onDraftTextInput({ detail: { value: this.data.rawTranscript } } as WechatMiniprogram.Input);
     this.setData({ polishMessage: "已恢复识别原文。" });
+  },
+
+  async onSaveQuickNote() {
+    if (this.data.quickSaving || this.data.textSubmitting || this.data.isUploading || this.data.isRecording) return;
+    const text = (this.data.draftText || "").trim();
+    if (text.length < 2) {
+      wx.showToast({ title: "先写几句话再保存吧", icon: "none" });
+      return;
+    }
+    this.setData({ quickSaving: true });
+    try {
+      const scopeKey = diaryDraftKey();
+      const savedDraft = readDiaryDraft(scopeKey);
+      const reusableVoice = Boolean(savedDraft.rawTranscript && savedDraft.entryId && !savedDraft.jobId);
+      const localId = reusableVoice
+        ? savedDraft.localId
+        : (savedDraft.localId || ensureIdempotencyKey());
+      if (reusableVoice) {
+        await confirmVoiceEntry(savedDraft.entryId, text);
+      } else if (!savedDraft.entryId) {
+        const metadata = this.getEntryMetadata();
+        await createTextEntry(text, metadata.entryDate, metadata.timezone, localId);
+      }
+      if (scopeKey !== diaryDraftKey()) throw new Error("账号已切换，请重新打开草稿");
+      removeDiaryDraft(scopeKey);
+      invalidateDiaryCache();
+      this.setData({ draftText: "", rawTranscript: "", transcribedEntryId: "", references: [], quickSaving: false });
+      wx.showToast({ title: "已保存为轻量记录", icon: "success" });
+      setTimeout(() => {
+        wx.navigateBack({
+          fail: () => wx.switchTab({ url: "/pages/diary-home/index" }),
+        });
+      }, 400);
+    } catch (err: any) {
+      this.setData({ quickSaving: false });
+      wx.showToast({ title: err?.message || "保存失败，请重试", icon: "none" });
+    }
   },
 
   async onSubmitText() {
@@ -823,7 +887,7 @@ Page({
     }
   },
 
-  onChooseReference(e?: WechatMiniprogram.BaseEvent) {
+  async onChooseReference(e?: WechatMiniprogram.BaseEvent) {
     if (this.data.textSubmitting || this.data.choosingReference) return;
     const key = e?.currentTarget?.dataset?.key;
     const index = key ? this.data.references.findIndex((item) => item.key === key) : -1;
@@ -831,6 +895,11 @@ Page({
     if (count <= 0) return;
     const scope = diaryDraftKey();
     this.setData({ choosingReference: true });
+    if (!(await ensurePrivacyAuthorized())) {
+      this.setData({ choosingReference: false });
+      wx.showToast({ title: "需要同意隐私保护指引后才能选择图片", icon: "none" });
+      return;
+    }
     wx.chooseMedia({
       count, mediaType: ["image"], sourceType: ["album", "camera"], sizeType: ["compressed"],
       success: async (res) => {

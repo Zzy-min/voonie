@@ -3,6 +3,7 @@ import { invalidateDiaryCache, cancelJob, diaryDraftKey, waitForJob, listDiaries
 import { getNavInfo } from "../../utils/nav";
 import { readDiaryDraft, removeDiaryDraft, writeDiaryDraft } from "../../utils/draftStorage";
 import { enableHomeShareMenu, homeShareHandlers } from "../../utils/homeShare";
+import { requestDiaryReadySubscribe } from "../../utils/subscribe";
 
 Page({
   ...homeShareHandlers,
@@ -146,6 +147,17 @@ Page({
 
   onBack() {
     wx.reLaunch({ url: "/pages/index/index" });
+  },
+
+  async onRequestSubscribe() {
+    const res = await requestDiaryReadySubscribe();
+    if (res.accepted) {
+      wx.showToast({ title: "已开启完成提醒", icon: "success" });
+    } else if (res.status === "unconfigured") {
+      wx.showToast({ title: "暂未开通消息模板，请保持页面等待", icon: "none" });
+    } else {
+      wx.showToast({ title: "未开启提醒，可继续在页面等待", icon: "none" });
+    }
   },
 
   async onEditDraft() {

@@ -1,5 +1,5 @@
 // pages/bookshelf/index.ts - 书架 / 绘本架（案例屏：书架入口，分享广场为子入口）
-import { getSessionScope, thumbnailUrl, authenticatedMediaUrl, getAccessToken, listDiaries, DiaryItem } from "../../utils/api";
+import { getSessionScope, thumbnailUrl, authenticatedMediaUrl, getAccessToken, getSavedUser, listDiaries, DiaryItem } from "../../utils/api";
 import { getNavInfo } from "../../utils/nav";
 import { COMMUNITY_ENABLED } from "../../utils/featureFlags";
 import { enableHomeShareMenu, homeShareHandlers } from "../../utils/homeShare";
@@ -32,7 +32,11 @@ Page({
   visibleCount: 0,
   searchQuery: "",
 
+  agentEntry: false,
+  authRedirecting: false,
+
   onLoad(options: Record<string, string | undefined>) {
+    this.agentEntry = options.fromAgent === "1";
     this.stopDiaryUpdates = subscribeDiaryUpdates(() => { this.setData({ syncNote: diarySyncLabel() }); this.loadBookshelf(); });
     enableHomeShareMenu();
     const nav = getNavInfo();
@@ -56,6 +60,15 @@ Page({
   },
 
   async loadBookshelf() {
+    if (this.agentEntry) {
+      const user = getSavedUser();
+      if (!getAccessToken() || !user || !(user.wechat_bound || user.email || user.phone)) {
+        this.bookRevision++;
+        this.allDiaries = []; this.displayedDiaries = [];
+        this.setData({ books: [], emotionFilters: ["全部"], loading: false, empty: true, failed: false });
+        return;
+      }
+    }
     const scope = getSessionScope();
     if (this.bookScope !== scope) { this.allDiaries = []; this.displayedDiaries = []; this.searchQuery = ""; this.setData({ books: [], selectedEmotion: "全部" }); }
     this.bookScope = scope;

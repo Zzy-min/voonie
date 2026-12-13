@@ -11,6 +11,7 @@ import {
   uploadCharacterReference,
 } from "../../utils/api";
 import { getNavInfo } from "../../utils/nav";
+import { ensurePrivacyAuthorized } from "../../utils/privacy";
 import { OFFICIAL_CHARACTERS } from "../../utils/officialCharacters";
 import { enableHomeShareMenu, homeShareHandlers } from "../../utils/homeShare";
 
@@ -130,9 +131,13 @@ Page({
     this.setData({ showCreate: !this.data.showCreate });
   },
 
-  onUploadReference(e: WechatMiniprogram.BaseEvent) {
+  async onUploadReference(e: WechatMiniprogram.BaseEvent) {
     const id = e.currentTarget.dataset.id;
     if (!id) return;
+    if (!(await ensurePrivacyAuthorized())) {
+      wx.showToast({ title: "需要同意隐私保护指引后才能选择图片", icon: "none" });
+      return;
+    }
     wx.chooseMedia({
       count: 1,
       mediaType: ["image"],

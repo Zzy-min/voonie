@@ -44,10 +44,11 @@
     ]
   },
   "compileType": "miniprogram",
-  "libVersion": "3.3.4",
+  "libVersion": "3.17.6",
   "srcMiniprogramRoot": "./",
   "packOptions": {
     "ignore": [
+      { "type": "folder", "value": "tests" },
       { "type": "folder", "value": "pages/storage" },
       { "type": "folder", "value": "pages/local-book" },
       { "type": "folder", "value": "pages/share" },
@@ -63,10 +64,6 @@
       {
         "type": "file",
         "value": "assets/images/reference-ui.png"
-      },
-      {
-        "type": "glob",
-        "value": "**/*.md"
       },
       {
         "type": "glob",
@@ -163,6 +160,14 @@
       {
         "type": "glob",
         "value": "wechat-*.json"
+      },
+      {
+        "type": "glob",
+        "value": "auto-preview-*.json"
+      },
+      {
+        "type": "glob",
+        "value": "upload-result-*.json"
       }
     ],
     "include": []

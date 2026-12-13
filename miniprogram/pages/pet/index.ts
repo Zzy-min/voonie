@@ -3,7 +3,7 @@ import { normalizeChatInput, submittedChatText } from "../../utils/chatInput";
 import { scrollChatToLatest, cancelChatScroll } from "../../utils/chatScroll";
 // pages/pet/index.ts - 萌宠独立页（案例屏 3：快捷聊天）
 // 聊天、写日记（录音）、写下愿望
-import { getPetStatus } from "../../utils/api";
+import { getCompanionGrowth, getPetStatus, getWeeklyLetter } from "../../utils/api";
 import { getNavInfo } from "../../utils/nav";
 import { enableHomeShareMenu, homeShareHandlers } from "../../utils/homeShare";
 
@@ -27,8 +27,10 @@ Page({
     loading: false,
     petName: "Vonnie",
     greeting: "今天过得怎么样？慢慢说，我在听。",
-    petStatus: "",
-    petStatusLabel: "",
+    petStatus: "ready",
+    petStatusLabel: "在这儿陪你",
+    companionStage: "初遇小狗",
+    unlockedItem: "",
     scrollTop: 0,
     dateLabel: "",
     keyboardHeight: 0,
@@ -76,6 +78,7 @@ Page({
       tab.setHidden(false);
     }
     this.loadPetStatus();
+    this.loadCompanionGrowth();
   },
 
   onHide() {
@@ -219,6 +222,30 @@ Page({
 
   onRetryMessage(e: WechatMiniprogram.BaseEvent) {
     petSession.send("", { pet_name: this.data.petName }, e.currentTarget.dataset.id).catch((error: any) => wx.showToast({ title: error.message, icon: "none" }));
+  },
+
+  async loadCompanionGrowth() {
+    const growth = await getCompanionGrowth();
+    if (!growth) return;
+    const latestItem = growth.unlocked_items?.length ? growth.unlocked_items[growth.unlocked_items.length - 1] : "";
+    this.setData({
+      companionStage: growth.stage || "初遇小狗",
+      unlockedItem: latestItem,
+    });
+  },
+
+  async onOpenWeeklyLetter() {
+    const letter = await getWeeklyLetter(7);
+    if (!letter) {
+      wx.showToast({ title: "暂时没取到本周来信", icon: "none" });
+      return;
+    }
+    wx.showModal({
+      title: letter.title,
+      content: `${letter.letter_body}\n\n${letter.closing_note}`,
+      showCancel: false,
+      confirmText: "收下了",
+    });
   },
 
   onClearChat() {

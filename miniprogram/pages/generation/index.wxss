@@ -264,3 +264,21 @@
   color: #7A6F64;
   padding: 16rpx 8rpx;
 }
+
+.subscribe-tip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6rpx;
+  padding-top: 14rpx;
+  border-top: 1rpx dashed #E8DFD3;
+}
+.subscribe-tip-text {
+  font-size: 22rpx;
+  color: #8F7E6E;
+}
+.subscribe-tip-btn {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #C96B43;
+}

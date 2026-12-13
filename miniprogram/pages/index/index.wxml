@@ -39,7 +39,7 @@
           <text class="diary-title">{{todayDiary.title}}</text>
           <text class="diary-summary">{{todayDiary.summary || todayDiary.full_content}}</text>
         </view>
-        <image wx:if="{{todayDiary.cover}}" class="diary-cover" src="{{todayDiary.cover}}" mode="aspectFill" />
+        <image wx:if="{{todayDiary.cover}}" class="diary-cover" src="{{todayDiary.cover}}" mode="aspectFill" lazy-load="true" />
       </view>
       <view wx:else class="empty-row" bindtap="onStartRecord">
         <view><text class="empty-title">Vonnie 还没有收藏今天的故事。</text><text class="empty-copy">说说今天发生了什么吧。</text></view>
@@ -50,7 +50,7 @@
     <view class="section recent-section">
       <view class="section-head"><text class="section-title">最近回忆</text><text class="section-link" bindtap="onOpenMemories">查看全部</text></view>
       <view wx:if="{{recentDiary}}" class="memory-row" bindtap="onOpenDiary" data-id="{{recentDiary.id}}">
-        <image class="memory-cover" src="{{recentDiary.cover || '/assets/images/ui/illust-meadow.png'}}" mode="aspectFill" />
+        <image class="memory-cover" src="{{recentDiary.cover || '/assets/images/ui/illust-meadow.png'}}" mode="aspectFill" lazy-load="true" />
         <view class="memory-copy"><text class="memory-date">{{recentDiary.date_label}}</text><text class="memory-title">{{recentDiary.title}}</text><text class="memory-summary">{{recentDiary.summary}}</text></view>
       </view>
       <view wx:else class="state-row"><text>以后回头看，会从这里遇见过去的你。</text></view>

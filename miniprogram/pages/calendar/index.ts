@@ -1,7 +1,8 @@
 // pages/calendar/index.ts - 回忆日历（日记子页）
 // Q&A-FIX(P1)：真实年月网格 + hasDiary/当日卡片全部来自 listDiaries 聚合，禁止硬编码日期。
 // 顶部返回回到手帐根页；点日期进该日对应日记。
-import { authenticatedMediaUrl, getAccessToken, listDiaries, DiaryItem, getSessionScope, subscribeDiaryUpdates } from "../../utils/api";
+import { authenticatedMediaUrl, getAccessToken, getSavedUser, listDiaries, DiaryItem, getSessionScope, subscribeDiaryUpdates } from "../../utils/api";
+import type { IAppOption } from "../../app";
 
 interface CalendarDay {
   id: string;
@@ -69,7 +70,11 @@ Page({
   stopUpdates: null as null | (() => void),
   stateKey: "voling_calendar_state",
 
-  onLoad() {
+  agentEntry: false,
+  authRedirecting: false,
+
+  onLoad(query: { date?: string; fromAgent?: string } = {}) {
+    this.agentEntry = query.fromAgent === "1";
     this.stopUpdates = subscribeDiaryUpdates(() => this.fetchDiaries());
     enableHomeShareMenu();
     const nav = getNavInfo();
@@ -85,11 +90,59 @@ Page({
       scrollTop: Number(saved.scrollTop) || 0,
       todayKey: toDateKey(now),
     });
+    const requested = query.date;
+    if (typeof requested === "string" && /^\d{4}-\d{2}-\d{2}$/.test(requested)) {
+      const [year, month, selectedDate] = requested.split("-").map(Number);
+      const check = new Date(year, month - 1, selectedDate);
+      if (year >= 1900 && year <= 2100 && check.getFullYear() === year && check.getMonth() === month - 1 && check.getDate() === selectedDate) {
+        this.setData({ year, month, selectedDate });
+      }
+    }
+    this.consumeAgentHandoff();
     this.generateCalendar();
     this.fetchDiaries();
   },
 
+  consumeAgentHandoff() {
+    const state = getApp<IAppOption>().globalData.agentHandoffState;
+    // Prefer the platform pageId, matching the official demo's takeAgentHandoff.
+    let pageId: string | number | undefined;
+    try {
+      pageId = typeof this.getPageId === "function" ? this.getPageId() : undefined;
+    } catch (e) {
+      pageId = undefined;
+    }
+    const target = state && state.take(pageId, "pages/calendar/index");
+    if (!target) return;
+    this.agentEntry = this.agentEntry || !!target.fromAgent;
+    const allowed = !this.agentEntry || this.ensureAgentHistoryAccount();
+    if (target.date) {
+      const [year, month, selectedDate] = target.date.split("-").map(Number);
+      const calendarState = this.generateCalendar({ year, month, selectedDate }, false);
+      if (allowed) this.renderTodayMemories(calendarState);
+    }
+    if (state) state.stage = "calendar_date_applied";
+  },
+
+  onReady() {
+    this.consumeAgentHandoff();
+  },
+
+  ensureAgentHistoryAccount() {
+    if (!this.agentEntry) return true;
+    const user = getSavedUser();
+    if (getAccessToken() && user && (user.wechat_bound || user.email || user.phone)) return true;
+    // A guest or anonymous session is not a registered account: render empty calendar without reading history or hijacking to auth.
+    this.fetchRevision += 1;
+    this.renderRevision += 1;
+    this.allDiaries = [];
+    this.diariesByDate = {};
+    this.setData({ dayMemories: [], loading: false, failed: false });
+    return false;
+  },
+
   onShow() {
+    this.consumeAgentHandoff();
     // 回忆日历属于日记模块的子页，不占用根 Tab。
     // 首次 onLoad 已请求数据，后续回到页面时刷新。
     if (this._initedOnce) {
@@ -100,6 +153,7 @@ Page({
 
   // 拉取用户日记并按本地日期聚合（禁止硬编码日期标记）
   async fetchDiaries() {
+    if (!this.ensureAgentHistoryAccount()) return;
     const scope = getSessionScope(), revision = ++this.fetchRevision;
     if (scope !== this.diariesScope || !getAccessToken()) {
       this.renderRevision += 1;

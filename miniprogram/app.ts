@@ -1,5 +1,8 @@
 // app.ts - Voling 微信小程序全局入口与会话管理
 import { ensureSession, getCurrentUser, getSavedUser, getSessionScope, trimLocalImageCache, getApiBase, setApiBase, startGuestSession, UserProfile } from "./utils/api";
+import { initPrivacyListener } from "./utils/privacy";
+import { logRuntimeError, logRuntimeWarn, setupUpdateManager } from "./utils/telemetry";
+const { registerAgentHandoff } = require("./utils/agent-handoff");
 
 export interface IAppOption {
   globalData: {
@@ -11,6 +14,7 @@ export interface IAppOption {
     apiBase: string;
     hasDraft: boolean;
     networkReady: boolean;
+    agentHandoffState?: { stage: string; take(pageId?: string | number, route?: string): { date?: string; fromAgent?: boolean; text?: string; returnPage?: string; url: string } | null };
   };
   initSession(): Promise<void>;
   userInfoReadyCallback?: (user: UserProfile) => void;
@@ -31,6 +35,9 @@ App<IAppOption>({
   },
 
   onLaunch() {
+    this.globalData.agentHandoffState = registerAgentHandoff(wx, () => getCurrentPages());
+    initPrivacyListener(wx);
+    setupUpdateManager(wx);
     // 支持开发者工具覆盖 API_BASE（本地存储键 voonie_api_base）
     this.globalData.apiBase = getApiBase();
     setApiBase(this.globalData.apiBase);
@@ -58,6 +65,19 @@ App<IAppOption>({
   },
 
   onHide() {
+  },
+
+  onError(error: string) {
+    logRuntimeError("app.onError", error);
+  },
+
+  onUnhandledRejection(res: { reason?: unknown }) {
+    logRuntimeError("app.onUnhandledRejection", res?.reason);
+  },
+
+  onPageNotFound(res: { path?: string }) {
+    logRuntimeWarn("app.onPageNotFound", { path: res?.path || "" });
+    wx.reLaunch({ url: "/pages/index/index" });
   },
 
   async initSession() {

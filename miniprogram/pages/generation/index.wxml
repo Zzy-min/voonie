@@ -71,6 +71,10 @@
       </view>
       <text class="progress-text">{{percent}}%</text>
     </view>
+    <view class="subscribe-tip-row" wx:if="{{!failed}}">
+      <text class="subscribe-tip-text">生图通常需要 45–85 秒</text>
+      <text class="subscribe-tip-btn" bindtap="onRequestSubscribe">完成后通知我 ›</text>
+    </view>
   </view>
 
   <!-- 生成失败错误态（支持重试） -->

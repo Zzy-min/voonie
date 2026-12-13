@@ -1,6 +1,8 @@
-import { bindPhoneIdentity, bindWeChatIdentity, deleteAccountData, getIdentityStatus, IdentityStatus } from "../../utils/api";
+import { bindPhoneIdentity, bindWeChatIdentity, deleteAccountData, getIdentityStatus, getCurrentUser, IdentityStatus } from "../../utils/api";
 import { getNavInfo } from "../../utils/nav";
 import { enableHomeShareMenu, homeShareHandlers } from "../../utils/homeShare";
+
+const { parseHandoff } = require("../../utils/agent-handoff");
 
 Page({
   ...homeShareHandlers,
@@ -15,7 +17,13 @@ Page({
     required: false,
   },
 
+  agentReturnUrl: "",
   onLoad(options: Record<string, string>) {
+    let raw = options.agentReturn || "";
+    try { raw = decodeURIComponent(raw); } catch (_) { raw = ""; }
+    const match = raw.match(/^\/pages\/(?:calendar|bookshelf)\/index\?(.+)$/);
+    const target = match && parseHandoff({path: raw.split("?")[0], query: match[1]});
+    if (target?.fromAgent) this.agentReturnUrl = target.url;
     enableHomeShareMenu();
     const nav = getNavInfo();
     this.setData({
@@ -30,10 +38,22 @@ Page({
   async loadStatus() {
     this.setData({ loading: true, failed: false });
     try {
-      this.setData({ identities: await getIdentityStatus(), loading: false });
+      const identities = await getIdentityStatus();
+      this.setData({ identities, loading: false });
+      if (this.data.required && identities.wechat_bound) await this.finishRequiredLogin();
     } catch (_) {
       this.setData({ loading: false, failed: true });
     }
+  },
+
+  async finishRequiredLogin() {
+    const user = await getCurrentUser();
+    if (!user) throw new Error("登录状态已失效，请重新登录");
+    getApp<any>().globalData.currentUser = user;
+    setTimeout(() => {
+      if (this.agentReturnUrl) wx.redirectTo({url: this.agentReturnUrl});
+      else wx.switchTab({url: "/pages/index/index"});
+    }, 500);
   },
 
   async onBindWeChat() {
@@ -49,11 +69,9 @@ Page({
       const identities = await bindWeChatIdentity(result.code);
       this.setData({ identities, action: "" });
       wx.showToast({ title: "微信已绑定", icon: "success" });
-      if (this.data.required) {
-        setTimeout(() => wx.switchTab({ url: "/pages/index/index" }), 500);
-      }
+      if (this.data.required) await this.finishRequiredLogin();
     } catch (error: any) {
-      this.setData({ action: "" });
+      this.setData({ action: "", failed: !!(this.data.required && this.data.identities?.wechat_bound) });
       wx.showToast({ title: error?.message || "绑定失败，请重试", icon: "none" });
     }
   },

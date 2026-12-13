@@ -52,7 +52,7 @@
             <text>{{item.text}}</text>
           </view>
           <view class="comic-illustration-card" wx:else>
-            <image wx:if="{{item.imageStatus === 'ready' || !item.imageStatus}}" class="comic-img" src="{{item.url}}" mode="widthFix" data-key="{{item.key}}" data-url="{{item.url}}" bindtap="onPreviewImage" binderror="onImageError" />
+            <image wx:if="{{item.imageStatus === 'ready' || !item.imageStatus}}" class="comic-img" src="{{item.url}}" mode="widthFix" lazy-load="true" data-key="{{item.key}}" data-url="{{item.url}}" bindtap="onPreviewImage" binderror="onImageError" />
             <view wx:else class="image-placeholder" data-key="{{item.key}}" bindtap="onRetryImage">{{item.imageStatus === 'failed' ? '图片加载失败，点按重试' : '图片正在加载…'}}</view>
           </view>
         </block>
@@ -85,4 +85,6 @@
       <text class="tool-label">删除</text>
     </view>
   </view>
+
+  <privacy-dialog />
 </view>
