@@ -8,6 +8,7 @@ import { ApiError } from "./apiTypes";
 import { decodeJwtPayload } from "./apiJwt";
 import { formatDateLabel, mapDiary } from "./apiAdapter";
 import { buildLocalCompanionGrowth, buildLocalWeeklyLetter } from "./weeklyLetterLocal";
+import { isDiaryReadyNotifyEnabled, resolveMiniProgramState } from "./subscribe";
 export { ApiError } from "./apiTypes";
 export type {
   UserProfile,
@@ -957,7 +958,12 @@ export async function createComicJob(
   idempotencyKey = ensureIdempotencyKey(),
   characterId = getActiveCharacterId(),
   reference?: { filePath?: string; type: "subject" | "style" | "scene" | "tone" | "combined"; id?: string; ids?: string[] },
-  generation?: { stylePreset?: "chibi_manga" | "warm_watercolor" | "anime_cel" | "retro_comic"; aspectRatio?: "1:1" | "4:3" | "3:4" }
+  generation?: {
+    stylePreset?: "chibi_manga" | "warm_watercolor" | "anime_cel" | "retro_comic";
+    aspectRatio?: "1:1" | "4:3" | "3:4";
+    notifyOnComplete?: boolean;
+    miniprogramState?: "developer" | "trial" | "formal";
+  }
 ): Promise<{ job_id: string; status: string }> {
   const revision = accountRevision;
   const official = characterId.startsWith("official:")
@@ -991,6 +997,8 @@ export async function createComicJob(
     style_preset_override: generation?.stylePreset,
     aspect_ratio: generation?.aspectRatio || "4:3",
     reference_ids: reference?.ids,
+    notify_on_complete: generation?.notifyOnComplete ?? isDiaryReadyNotifyEnabled(),
+    miniprogram_state: generation?.miniprogramState ?? resolveMiniProgramState(),
   });
   try {
     return await request<{ job_id: string; status: string }>(
@@ -1018,8 +1026,17 @@ export async function getJobStatus(jobId: string): Promise<JobStatus> {
   return await request<JobStatus>(`/api/v1/jobs/${jobId}`);
 }
 
-export async function retryJob(jobId: string): Promise<{ job_id: string }> {
-  return await request<{ job_id: string }>(`/api/v1/jobs/${jobId}/retry`, { method: "POST" });
+export async function retryJob(
+  jobId: string,
+  options?: { notifyOnComplete?: boolean; miniprogramState?: "developer" | "trial" | "formal" }
+): Promise<{ job_id: string }> {
+  return await request<{ job_id: string }>(`/api/v1/jobs/${jobId}/retry`, {
+    method: "POST",
+    data: {
+      notify_on_complete: options?.notifyOnComplete ?? isDiaryReadyNotifyEnabled(),
+      miniprogram_state: options?.miniprogramState ?? resolveMiniProgramState(),
+    },
+  });
 }
 
 export async function uploadDiaryReference(

@@ -403,3 +403,143 @@ def test_delivery_claim_excludes_concurrent_request(tmp_path):
 
     with TestClient(app):
         asyncio.run(run())
+
+
+def test_comic_job_creation_and_retry_default_on_subscribe_and_opt_out(tmp_path):
+    clear_token_cache()
+    settings = Settings(
+        TESTING=True,
+        ARQ_INLINE=False,
+        WECHAT_APP_ID="wx_app_default",
+        WECHAT_APP_SECRET="wx_sec_default",
+        DATABASE_URL=f"sqlite+aiosqlite:///{(tmp_path / 'sub_default.db').as_posix()}",
+        TEMP_MEDIA_DIR=tmp_path / "media",
+    )
+    app = create_app(settings)
+
+    with TestClient(app) as client:
+        class FakePool:
+            def __init__(self):
+                self.enqueued = []
+
+            async def enqueue_job(self, name, job_id):
+                self.enqueued.append((name, job_id))
+                return SimpleNamespace(job_id=job_id)
+
+            async def aclose(self):
+                pass
+
+        app.state.arq_pool = FakePool()
+
+        async def seed_user():
+            async with app.state.db_session_factory() as session:
+                user = User(wechat_openid="openid-default-1", nickname="DefaultUser")
+                session.add(user)
+                await session.commit()
+                return user.id
+
+        user_id = asyncio.run(seed_user())
+        token, _ = create_token(user_id, "access", settings)
+        headers = {"Authorization": f"Bearer {token}"}
+
+        entry_resp = client.post(
+            "/api/v1/entries/text",
+            headers={**headers, "Idempotency-Key": "entry-default-1"},
+            json={
+                "local_id": "entry-default-1",
+                "text": "今天和朋友在公园喝了热咖啡，阳光特别舒服。",
+                "entry_date": "2026-12-14T12:00:00+08:00",
+                "timezone": "Asia/Shanghai",
+            },
+        )
+        assert entry_resp.status_code == 201
+        entry_id = entry_resp.json()["id"]
+
+        # Default-on: omit notify_on_complete -> subscribe_notification populated automatically
+        job_resp = client.post(
+            f"/api/v1/entries/{entry_id}/comic-jobs",
+            headers={**headers, "Idempotency-Key": "job-default-1"},
+            json={"miniprogram_state": "trial"},
+        )
+        assert job_resp.status_code == 202
+        job_id_default = job_resp.json()["job_id"]
+
+        # Explicit opt-out: notify_on_complete=False -> no subscribe_notification
+        opt_out_resp = client.post(
+            f"/api/v1/entries/{entry_id}/comic-jobs",
+            headers={**headers, "Idempotency-Key": "job-optout-1"},
+            json={"notify_on_complete": False, "miniprogram_state": "developer"},
+        )
+        assert opt_out_resp.status_code == 202
+        job_id_opt_out = opt_out_resp.json()["job_id"]
+
+        async def inspect_and_mark_failed():
+            async with app.state.db_session_factory() as session:
+                job_default = await session.get(Job, job_id_default)
+                job_opt_out = await session.get(Job, job_id_opt_out)
+                assert job_default is not None and job_opt_out is not None
+                assert job_default.request_json["subscribe_notification"] == {
+                    "template_id": settings.WECHAT_DIARY_READY_TEMPLATE_ID,
+                    "miniprogram_state": "trial",
+                    "sent": False,
+                }
+                assert "subscribe_notification" not in job_opt_out.request_json
+
+                # Simulate failed opt-out job with stale sent=True, then retry with default notify_on_complete=True
+                job_opt_out.status = "failed"
+                job_opt_out.stage = "failed"
+                job_opt_out.request_json = {
+                    **job_opt_out.request_json,
+                    "notify_on_complete": True,
+                    "subscribe_notification": {
+                        "template_id": settings.WECHAT_DIARY_READY_TEMPLATE_ID,
+                        "miniprogram_state": "developer",
+                        "sent": True,
+                    },
+                }
+                await session.commit()
+
+        asyncio.run(inspect_and_mark_failed())
+
+        retry_resp = client.post(
+            f"/api/v1/jobs/{job_id_opt_out}/retry",
+            headers=headers,
+            json={"notify_on_complete": True, "miniprogram_state": "developer"},
+        )
+        assert retry_resp.status_code == 202
+
+        async def verify_retried():
+            async with app.state.db_session_factory() as session:
+                retried = await session.get(Job, job_id_opt_out)
+                assert retried is not None
+                assert retried.status == "queued"
+                assert retried.request_json["subscribe_notification"] == {
+                    "template_id": settings.WECHAT_DIARY_READY_TEMPLATE_ID,
+                    "miniprogram_state": "developer",
+                    "sent": False,
+                }
+
+        asyncio.run(verify_retried())
+
+
+def test_send_diary_ready_notification_handles_43101_gracefully():
+    clear_token_cache()
+    settings = Settings(TESTING=True, WECHAT_APP_ID="wx_43101", WECHAT_APP_SECRET="sec")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/cgi-bin/stable_token"):
+            return httpx.Response(200, json={"access_token": "tok-43101", "expires_in": 7200})
+        return httpx.Response(200, json={"errcode": 43101, "errmsg": "user refuse to accept the msg"})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await send_diary_ready_notification(
+                settings,
+                openid="openid-no-quota",
+                job_id="job-43101",
+                client=client,
+            )
+
+    ok, reason = asyncio.run(run())
+    assert ok is False
+    assert reason == "wechat_err_43101"

@@ -25,6 +25,7 @@ import { paragraphizeTranscript } from "../../utils/transcriptLayout";
 import { createPool } from "../../utils/asyncPool";
 import { normalizeReferences, paragraphAnchor } from "../../utils/referenceDraft";
 import { enableHomeShareMenu, homeShareHandlers } from "../../utils/homeShare";
+import { isDiaryReadyNotifyEnabled, requestDiaryReadySubscribe, resolveMiniProgramState } from "../../utils/subscribe";
 
 const INSPIRATIONS = [
   "今天发生了一些让我高兴的事……",
@@ -522,13 +523,20 @@ Page({
     this.setData({ textSubmitting: true });
     this.polishRequestId++;
     this.setData({ polishStatus: "idle", proposedText: "", polishChanges: [] });
+    const notifyEnabled = isDiaryReadyNotifyEnabled();
+    const miniprogramState = resolveMiniProgramState();
+    // Must be called synchronously inside tap handler before any await so WeChat accepts the gesture.
+    const subscribePromise = notifyEnabled
+      ? requestDiaryReadySubscribe().catch(() => ({ requested: false, accepted: false, status: "error" }))
+      : Promise.resolve({ requested: false, accepted: false, status: "disabled" });
     try {
       const original = readDiaryDraft(diaryDraftKey());
       const currentSnapshot = JSON.stringify({ text, ids: this.data.references.map((ref) => ref.id), style: this.data.stylePreset, aspect: this.data.aspectRatio, character: getActiveCharacterId() });
       if (original.comicIdempotencyKey && original.comicRequestSnapshot === currentSnapshot) {
         const recovered = await findJobByKey(original.comicIdempotencyKey);
         if (recovered && ["queued", "running", "done"].includes(recovered.status)) {
-          wx.navigateTo({ url: `/pages/generation/index?jobId=${recovered.job_id}&entryId=${original.entryId}` });
+          const subRes = await subscribePromise;
+          wx.navigateTo({ url: `/pages/generation/index?jobId=${recovered.job_id}&entryId=${original.entryId}${subRes.accepted ? "&autoSubscribed=1" : ""}` });
           this.setData({ textSubmitting: false }); return;
         }
       }
@@ -588,13 +596,17 @@ Page({
       if (!writeDiaryDraft(scopeKey, { ...pendingDraft, comicIdempotencyKey: jobKey, comicRequestSnapshot: snapshot, stylePreset: this.data.stylePreset, aspectRatio: this.data.aspectRatio })) throw new Error("草稿保存失败，请重试");
       // Replaying this exact key recovers a queued job after an ambiguous network timeout.
       const job = await createComicJob(entryId, jobKey, characterId, ids.length ? { ids, type: "combined" } : undefined, {
-        stylePreset: this.data.stylePreset, aspectRatio: this.data.aspectRatio,
+        stylePreset: this.data.stylePreset,
+        aspectRatio: this.data.aspectRatio,
+        notifyOnComplete: notifyEnabled,
+        miniprogramState,
       });
       if (scopeKey !== diaryDraftKey()) throw new Error("账号已切换");
       const currentDraft = readDiaryDraft(scopeKey);
       writeDiaryDraft(scopeKey, { ...currentDraft, entryId, text, confirmedText: text, localId, jobId: job.job_id, references, status: "generating", updatedAt: Date.now() });
+      const subRes = await subscribePromise;
       this.setData({ textSubmitting: false });
-      wx.navigateTo({ url: `/pages/generation/index?jobId=${job.job_id}&entryId=${entryId}` });
+      wx.navigateTo({ url: `/pages/generation/index?jobId=${job.job_id}&entryId=${entryId}${subRes.accepted ? "&autoSubscribed=1" : ""}` });
     } catch (err: any) {
       this.setData({ textSubmitting: false });
       if (err?.code === "wechat_login_required_after_trial") {

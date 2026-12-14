@@ -33,8 +33,8 @@ test("bookshelf, diary, and index WXML enable lazy-load on feed/detail images", 
   }
 });
 
-test("subscribe helper handles unconfigured, accepted, and rejected states cleanly", async () => {
-  const filePath = path.join(root, "pages/generation/subscribe.ts");
+test("subscribe helper handles unconfigured, accepted, rejected, and default-on preference cleanly", async () => {
+  const filePath = path.join(root, "utils/subscribe.ts");
   const js = ts.transpileModule(fs.readFileSync(filePath, "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText;
@@ -43,10 +43,21 @@ test("subscribe helper handles unconfigured, accepted, and rejected states clean
     module: mod,
     exports: mod.exports,
     require: (spec) => {
-      if (spec === "../../utils/featureFlags") return { DIARY_READY_SUBSCRIBE_TMPL_ID: "" };
+      if (spec === "./featureFlags") return { DIARY_READY_SUBSCRIBE_TMPL_ID: "" };
       throw new Error(`Unexpected require: ${spec}`);
     },
   }));
+
+  const store = new Map();
+  const wxPref = {
+    getStorageSync: (k) => store.get(k),
+    setStorageSync: (k, v) => store.set(k, v),
+  };
+  assert.equal(mod.exports.isDiaryReadyNotifyEnabled(wxPref), true);
+  mod.exports.setDiaryReadyNotifyEnabled(false, wxPref);
+  assert.equal(mod.exports.isDiaryReadyNotifyEnabled(wxPref), false);
+  mod.exports.setDiaryReadyNotifyEnabled(true, wxPref);
+  assert.equal(mod.exports.isDiaryReadyNotifyEnabled(wxPref), true);
 
   const unconfigured = await mod.exports.requestDiaryReadySubscribe({}, "");
   assert.deepEqual({ ...unconfigured }, { requested: false, accepted: false, status: "unconfigured" });
@@ -231,6 +242,7 @@ test("pages/pet onOpenWeeklyLetter renders weekly letter directly into chat with
     showToast: () => {},
     showModal: () => { modalCalls += 1; },
     showShareMenu: () => {},
+    redirectTo: () => {},
     getMenuButtonBoundingClientRect: () => ({ top: 24, height: 32, left: 280 }),
     getWindowInfo: () => ({ statusBarHeight: 20, windowWidth: 375, windowHeight: 667 }),
     createSelectorQuery: () => ({
@@ -262,7 +274,7 @@ test("pages/pet onOpenWeeklyLetter renders weekly letter directly into chat with
 });
 
 test("resolveMiniProgramState maps WeChat envVersion to subscribe miniprogram_state", () => {
-  const filePath = path.join(root, "pages/generation/subscribe.ts");
+  const filePath = path.join(root, "utils/subscribe.ts");
   const js = ts.transpileModule(fs.readFileSync(filePath, "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText;
@@ -271,7 +283,7 @@ test("resolveMiniProgramState maps WeChat envVersion to subscribe miniprogram_st
     module: mod,
     exports: mod.exports,
     require: (spec) => {
-      if (spec === "../../utils/featureFlags") return { DIARY_READY_SUBSCRIBE_TMPL_ID: "tmpl_123" };
+      if (spec === "./featureFlags") return { DIARY_READY_SUBSCRIBE_TMPL_ID: "tmpl_123" };
       throw new Error(`Unexpected require: ${spec}`);
     },
   }));
@@ -291,6 +303,7 @@ test("pages/generation onRequestSubscribe registers accepted subscribe consent w
     removeStorageSync: () => {},
     showToast: (opts) => toasts.push(opts.title),
     showShareMenu: () => {},
+    redirectTo: () => {},
     getMenuButtonBoundingClientRect: () => ({ top: 24, height: 32, left: 280 }),
     getWindowInfo: () => ({ statusBarHeight: 20, windowWidth: 375 }),
     getAccountInfoSync: () => ({ miniProgram: { envVersion: "develop" } }),
@@ -328,4 +341,154 @@ test("pages/generation onRequestSubscribe registers accepted subscribe consent w
   await page.onRequestSubscribe();
   assert.equal(page.data.subscribed, false);
   assert.ok(toasts.some((t) => t.includes("微信登录")));
+});
+
+test("pages/record onSubmitText requests subscribe synchronously by default and passes autoSubscribed=1", async () => {
+  const storage = new Map();
+  const events = [];
+  const navigated = [];
+  const comicJobs = [];
+
+  const wxMock = {
+    getStorageSync: (k) => storage.get(k),
+    setStorageSync: (k, v) => storage.set(k, v),
+    removeStorageSync: (k) => storage.delete(k),
+    showToast: () => {},
+    showShareMenu: () => {},
+    navigateTo: ({ url }) => navigated.push(url),
+    getAccountInfoSync: () => ({ miniProgram: { envVersion: "trial" } }),
+    getMenuButtonBoundingClientRect: () => ({ top: 24, height: 32, left: 280 }),
+    getWindowInfo: () => ({ statusBarHeight: 20, windowWidth: 375 }),
+    getRecorderManager: () => ({ onStart() {}, onPause() {}, onResume() {}, onStop() {}, onError() {}, onFrameRecorded() {} }),
+    requestSubscribeMessage: ({ tmplIds, success }) => {
+      events.push("subscribe_called");
+      success({ [tmplIds[0]]: "accept" });
+    },
+  };
+
+  const apiStub = {
+    uploadVoiceFile: async () => ({}),
+    polishTranscript: async () => ({}),
+    confirmVoiceEntry: async () => ({}),
+    createTextEntry: async () => {
+      events.push("create_entry_called");
+      return { id: "entry-sub-1" };
+    },
+    saveQuickNoteDiary: () => ({}),
+    createComicJob: async (_entryId, _key, _charId, _ref, generation) => {
+      comicJobs.push(generation);
+      return { job_id: "job-auto-1", status: "queued" };
+    },
+    uploadDiaryReference: async () => ({}),
+    diaryDraftKey: () => "voling_diary_draft:u1",
+    ensureIdempotencyKey: () => "idem-sub-1",
+    localTimezone: () => "Asia/Shanghai",
+    nowIsoDate: () => "2026-12-14",
+    getCurrentUser: async () => ({ id: "u1", nickname: "Voling", wechat_bound: true }),
+    getActiveCharacterId: () => "xia",
+    findJobByKey: async () => null,
+    invalidateDiaryCache: () => {},
+    registerLocalRecording: () => {},
+  };
+
+  const page = loadMiniProgram("pages/record/index.ts", { wx: wxMock, api: apiStub, app: { globalData: { currentUser: { id: "u1" } }, initSession: async () => {} } });
+  page.setData({ draftText: "今天天气真好，想生成一篇绘本日记。" });
+  await page.onSubmitText();
+
+  assert.equal(events[0], "subscribe_called");
+  assert.equal(events[1], "create_entry_called");
+  assert.equal(comicJobs.length, 1);
+  assert.equal(comicJobs[0].notifyOnComplete, true);
+  assert.equal(comicJobs[0].miniprogramState, "trial");
+  assert.equal(navigated[0], "/pages/generation/index?jobId=job-auto-1&entryId=entry-sub-1&autoSubscribed=1");
+});
+
+test("pages/generation honors autoSubscribed=1 and re-arms subscribe on onRetry", async () => {
+  const retryCalls = [];
+  let subscribeCalls = 0;
+  const wxMock = {
+    getStorageSync: () => undefined,
+    setStorageSync: () => {},
+    removeStorageSync: () => {},
+    showToast: () => {},
+    showShareMenu: () => {},
+    redirectTo: () => {},
+    getMenuButtonBoundingClientRect: () => ({ top: 24, height: 32, left: 280 }),
+    getWindowInfo: () => ({ statusBarHeight: 20, windowWidth: 375 }),
+    getAccountInfoSync: () => ({ miniProgram: { envVersion: "develop" } }),
+    requestSubscribeMessage: ({ tmplIds, success }) => {
+      subscribeCalls += 1;
+      success({ [tmplIds[0]]: "accept" });
+    },
+  };
+  const apiStub = {
+    invalidateDiaryCache: () => {},
+    cancelJob: async () => ({}),
+    diaryDraftKey: () => "draft",
+    waitForJob: async () => {},
+    listDiaries: async () => [],
+    getDiaryDetail: async () => ({}),
+    retryJob: async (jobId, opts) => {
+      retryCalls.push({ jobId, opts });
+      return { job_id: jobId };
+    },
+    JobCanceledError: class extends Error {},
+    registerJobSubscribeNotification: async () => ({ subscribed: true }),
+  };
+
+  const page = loadMiniProgram("pages/generation/index.ts", { wx: wxMock, api: apiStub });
+  page.onLoad({ jobId: "job-gen-1", entryId: "entry-gen-1", autoSubscribed: "1" });
+  assert.equal(page.data.subscribed, true);
+
+  page.setData({ failed: true, subscribed: false });
+  await page.onRetry();
+  assert.equal(subscribeCalls, 1);
+  assert.equal(retryCalls.length, 1);
+  assert.equal(retryCalls[0].opts.notifyOnComplete, true);
+  assert.equal(retryCalls[0].opts.miniprogramState, "developer");
+  assert.equal(page.data.subscribed, true);
+  page.onUnload();
+});
+
+test("pages/profile defaults diaryNotifyEnabled to true and toggles global preference", async () => {
+  const storage = new Map();
+  let subscribeCalls = 0;
+  const wxMock = {
+    getStorageSync: (k) => storage.get(k),
+    setStorageSync: (k, v) => storage.set(k, v),
+    removeStorageSync: (k) => storage.delete(k),
+    showToast: () => {},
+    showShareMenu: () => {},
+    redirectTo: () => {},
+    getMenuButtonBoundingClientRect: () => ({ top: 24, height: 32, left: 280 }),
+    getWindowInfo: () => ({ statusBarHeight: 20, windowWidth: 375 }),
+    requestSubscribeMessage: ({ tmplIds, success }) => {
+      subscribeCalls += 1;
+      success({ [tmplIds[0]]: "accept" });
+    },
+  };
+  const apiStub = {
+    diaryDraftKey: () => "draft",
+    getAccessToken: () => "",
+    getCurrentUser: async () => null,
+    getPreferences: async () => ({ memory_opt_in: true }),
+    logoutUser: async () => {},
+    listDiaries: async () => [],
+    updatePreferences: async () => ({}),
+    getSessionScope: () => "u1",
+    getSavedUser: () => null,
+  };
+
+  const page = loadMiniProgram("pages/profile/index.ts", { wx: wxMock, api: apiStub });
+  page.onLoad();
+  assert.equal(page.data.diaryNotifyEnabled, true);
+
+  await page.onToggleDiaryNotify({ detail: { value: false } });
+  assert.equal(page.data.diaryNotifyEnabled, false);
+  assert.equal(storage.get("voling_diary_notify_enabled"), false);
+
+  await page.onToggleDiaryNotify({ detail: { value: true } });
+  assert.equal(page.data.diaryNotifyEnabled, true);
+  assert.equal(storage.get("voling_diary_notify_enabled"), true);
+  assert.equal(subscribeCalls, 1);
 });

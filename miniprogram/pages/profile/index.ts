@@ -3,6 +3,11 @@ import { diaryDraftKey, getAccessToken, getCurrentUser, getPreferences, logoutUs
 import { getNavInfo } from "../../utils/nav";
 import { COMMUNITY_ENABLED } from "../../utils/featureFlags";
 import { enableHomeShareMenu, homeShareHandlers } from "../../utils/homeShare";
+import {
+  isDiaryReadyNotifyEnabled,
+  setDiaryReadyNotifyEnabled,
+  requestDiaryReadySubscribe,
+} from "../../utils/subscribe";
 
 Page({
   ...homeShareHandlers,
@@ -16,6 +21,7 @@ Page({
     comicCount: 0,
     voiceDays: 0,
     memoryOptIn: true,
+    diaryNotifyEnabled: true,
     loggedIn: false,
   },
 
@@ -26,6 +32,7 @@ Page({
       statusBarHeight: nav.statusBarHeight,
       navBarHeight: nav.navBarHeight,
       navRightPadding: nav.navRightPadding,
+      diaryNotifyEnabled: isDiaryReadyNotifyEnabled(),
     });
     this.loadUserData();
   },
@@ -39,6 +46,7 @@ Page({
     if (tab && typeof tab.setSelected === "function") {
       tab.setSelected(3);
     }
+    this.setData({ diaryNotifyEnabled: isDiaryReadyNotifyEnabled() });
     this.loadUserData();
   },
 
@@ -221,6 +229,21 @@ Page({
 
   onNavCharacters() {
     wx.navigateTo({ url: "/pages/characters/index" });
+  },
+
+  async onToggleDiaryNotify(e: WechatMiniprogram.SwitchChange) {
+    const enabled = Boolean(e?.detail?.value);
+    setDiaryReadyNotifyEnabled(enabled);
+    this.setData({ diaryNotifyEnabled: enabled });
+    if (!enabled) {
+      wx.showToast({ title: "已关闭生成完成通知", icon: "none" });
+      return;
+    }
+    const res = await requestDiaryReadySubscribe();
+    wx.showToast({
+      title: res.accepted ? "已全局开启生成完成通知" : "已开启，下次生成时请在弹窗点允许",
+      icon: res.accepted ? "success" : "none",
+    });
   },
 
   onNavAccountSecurity() {

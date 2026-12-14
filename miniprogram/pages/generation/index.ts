@@ -4,7 +4,12 @@ import { getNavInfo } from "../../utils/nav";
 import { readDiaryDraft, removeDiaryDraft, writeDiaryDraft } from "../../utils/draftStorage";
 import { enableHomeShareMenu, homeShareHandlers } from "../../utils/homeShare";
 import { DIARY_READY_SUBSCRIBE_TMPL_ID } from "../../utils/featureFlags";
-import { requestDiaryReadySubscribe, resolveMiniProgramState } from "./subscribe";
+import {
+  isDiaryReadyNotifyEnabled,
+  setDiaryReadyNotifyEnabled,
+  requestDiaryReadySubscribe,
+  resolveMiniProgramState,
+} from "../../utils/subscribe";
 
 Page({
   ...homeShareHandlers,
@@ -35,6 +40,7 @@ Page({
       jobId: options.jobId || "",
       entryId: options.entryId || "",
       draftText: draft.text || "",
+      subscribed: options.autoSubscribed === "1",
     });
 
     if (!this.data.jobId) {
@@ -106,9 +112,16 @@ Page({
 
   async onRetry() {
     if (!this.data.failed || !this.data.jobId) return;
+    const notifyEnabled = isDiaryReadyNotifyEnabled();
+    const miniprogramState = resolveMiniProgramState();
+    const subscribePromise = notifyEnabled
+      ? requestDiaryReadySubscribe().catch(() => ({ requested: false, accepted: false, status: "error" }))
+      : Promise.resolve({ requested: false, accepted: false, status: "disabled" });
     this.setData({ failed: false, errorMsg: "" });
     try {
-      await retryJob(this.data.jobId);
+      await retryJob(this.data.jobId, { notifyOnComplete: notifyEnabled, miniprogramState });
+      const subRes = await subscribePromise;
+      if (subRes.accepted) this.setData({ subscribed: true });
       this.startJobPolling();
     } catch (err: any) {
       this.showFailure(err && err.message ? err.message : "重试失败，请稍后再试");
@@ -175,6 +188,7 @@ Page({
         resolveMiniProgramState()
       );
       if (resp && resp.subscribed) {
+        setDiaryReadyNotifyEnabled(true);
         this.setData({ subscribed: true, subscribing: false });
         wx.showToast({
           title: resp.delivered ? "绘本已生成，已发送完成提醒" : "已开启提醒，完成后将发微信通知",

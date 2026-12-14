@@ -11,6 +11,8 @@ class ComicJobRequest(BaseModel):
     character: CharacterConfig = Field(default_factory=CharacterConfig)
     custom_style: str | None = Field(default=None, max_length=2000)
     ref_image_b64: str | None = Field(default=None)
+    notify_on_complete: bool = True
+    miniprogram_state: Literal["developer", "trial", "formal"] = "formal"
 
 
 class EntryComicJobRequest(BaseModel):
@@ -22,6 +24,8 @@ class EntryComicJobRequest(BaseModel):
     reference_ids: list[str] = Field(default_factory=list, max_length=3)
     style_preset_override: Literal["chibi_manga", "warm_watercolor", "anime_cel", "retro_comic"] | None = None
     aspect_ratio: Literal["1:1", "4:3", "3:4"] = "4:3"
+    notify_on_complete: bool = True
+    miniprogram_state: Literal["developer", "trial", "formal"] = "formal"
 
     @model_validator(mode="after")
     def validate_references(self):
@@ -53,6 +57,11 @@ class JobStatusResponse(BaseModel):
 class JobSubscribeRequest(BaseModel):
     template_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{10,128}$")
     miniprogram_state: Literal["developer", "trial", "formal"] = "formal"
+
+
+class JobRetryRequest(BaseModel):
+    notify_on_complete: bool | None = None
+    miniprogram_state: Literal["developer", "trial", "formal"] | None = None
 
 
 class JobSubscribeResponse(BaseModel):

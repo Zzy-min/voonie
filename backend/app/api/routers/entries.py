@@ -590,6 +590,8 @@ async def create_entry_comic_job(
         "character_version": character_identity_version,
         "custom_style": body.custom_style if body else None,
         "aspect_ratio": body.aspect_ratio if body else "4:3",
+        "notify_on_complete": body.notify_on_complete if body else True,
+        "miniprogram_state": body.miniprogram_state if body else "formal",
         "ref_image_b64": reference_b64,
         "local_id": entry.local_id,
         "timezone": entry.timezone,

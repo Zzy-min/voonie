@@ -238,7 +238,8 @@ async def send_diary_ready_notification(
                 continue
 
             errmsg = str(payload.get("errmsg") or "")[:200]
-            logger.warning(
+            log_fn = logger.info if errcode == 43101 else logger.warning
+            log_fn(
                 "WeChat subscribe send rejected for job_id=%s errcode=%s errmsg=%s",
                 job_id,
                 errcode,

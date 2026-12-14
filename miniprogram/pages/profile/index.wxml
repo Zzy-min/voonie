@@ -76,6 +76,11 @@
         <text class="menu-label">我的角色集</text>
         <text class="menu-arrow">›</text>
       </view>
+      <view class="menu-item">
+        <image class="menu-icon-svg" src="/assets/icons/icon-shield.svg" mode="aspectFit" />
+        <text class="menu-label">日记生成完成通知</text>
+        <switch class="menu-switch" checked="{{diaryNotifyEnabled}}" color="#D9845B" bindchange="onToggleDiaryNotify" />
+      </view>
       <button class="menu-item official-feedback" open-type="feedback" hover-class="none" aria-label="帮助与反馈">
         <image class="menu-icon-svg" src="/assets/icons/icon-help.svg" mode="aspectFit" />
         <text class="menu-label">帮助与反馈</text>

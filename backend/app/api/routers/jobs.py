@@ -1,7 +1,7 @@
 import asyncio
 import json
 
-from fastapi import APIRouter, Depends, Header, Request, status
+from fastapi import APIRouter, Body, Depends, Header, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -15,6 +15,7 @@ from voonie.backend.app.db.session import get_db
 from voonie.backend.app.schemas.jobs import (
     ComicJobRequest,
     JobQueuedResponse,
+    JobRetryRequest,
     JobStatusResponse,
     JobSubscribeRequest,
     JobSubscribeResponse,
@@ -56,12 +57,63 @@ async def owned_job(db: AsyncSession, job_id: str, user_id: str) -> Job:
 
 
 
-async def retry_failed_job(request: Request, db: AsyncSession, job: Job) -> JobQueuedResponse:
+def _apply_default_subscribe_notification(
+    payload: dict,
+    settings,
+    owner: User | None,
+    *,
+    notify_on_complete: bool | None = None,
+    miniprogram_state: str | None = None,
+) -> dict:
+    updated = dict(payload or {})
+    if notify_on_complete is not None:
+        updated["notify_on_complete"] = notify_on_complete
+    if miniprogram_state in {"developer", "trial", "formal"}:
+        updated["miniprogram_state"] = miniprogram_state
+
+    if not updated.get("notify_on_complete", True):
+        updated.pop("subscribe_notification", None)
+        return updated
+
+    template_id = (getattr(settings, "WECHAT_DIARY_READY_TEMPLATE_ID", None) or "").strip()
+    if (
+        owner is not None
+        and owner.wechat_openid
+        and getattr(settings, "WECHAT_APP_ID", None)
+        and getattr(settings, "WECHAT_APP_SECRET", None)
+        and template_id
+    ):
+        state = updated.get("miniprogram_state")
+        if state not in {"developer", "trial", "formal"}:
+            state = "formal"
+        updated["subscribe_notification"] = {
+            "template_id": template_id,
+            "miniprogram_state": state,
+            "sent": False,
+        }
+    return updated
+
+
+async def retry_failed_job(
+    request: Request,
+    db: AsyncSession,
+    job: Job,
+    *,
+    notify_on_complete: bool | None = None,
+    miniprogram_state: str | None = None,
+) -> JobQueuedResponse:
     if job.status not in {"failed", "cancelled"}:
         return JobQueuedResponse(job_id=job.id)
     owner = await db.get(User, job.user_id)
     if owner is not None:
         await require_guest_generation_slot(db, owner)
+    job.request_json = _apply_default_subscribe_notification(
+        job.request_json or {},
+        request.app.state.settings,
+        owner,
+        notify_on_complete=notify_on_complete,
+        miniprogram_state=miniprogram_state,
+    )
     job.status = "queued"
     job.stage = "queued"
     job.progress = 0
@@ -129,7 +181,13 @@ async def enqueue_comic_job(
         )
         if existing is not None:
             if existing.status == "failed":
-                return await retry_failed_job(request, db, existing)
+                return await retry_failed_job(
+                    request,
+                    db,
+                    existing,
+                    notify_on_complete=payload.get("notify_on_complete"),
+                    miniprogram_state=payload.get("miniprogram_state"),
+                )
             return JobQueuedResponse(job_id=existing.id)
     await request.app.state.rate_limiter.consume(
         db,
@@ -139,7 +197,10 @@ async def enqueue_comic_job(
         commit=False,
     )
     await require_guest_generation_slot(db, current_user)
-    job = Job(user_id=user_id, type="comic", request_json=payload, idempotency_key=idempotency_key)
+    prepared_payload = _apply_default_subscribe_notification(
+        payload, request.app.state.settings, current_user
+    )
+    job = Job(user_id=user_id, type="comic", request_json=prepared_payload, idempotency_key=idempotency_key)
     db.add(job)
     try:
         await db.commit()
@@ -153,7 +214,13 @@ async def enqueue_comic_job(
         if existing is None:
             raise
         if existing.status in {"failed", "cancelled"}:
-            return await retry_failed_job(request, db, existing)
+            return await retry_failed_job(
+                request,
+                db,
+                existing,
+                notify_on_complete=payload.get("notify_on_complete"),
+                miniprogram_state=payload.get("miniprogram_state"),
+            )
         return JobQueuedResponse(job_id=existing.id)
     await db.refresh(job)
     request.state.job_id = job.id
@@ -212,13 +279,20 @@ async def create_comic_job(
 async def retry_job(
     job_id: str,
     request: Request,
+    body: JobRetryRequest | None = Body(default=None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> JobQueuedResponse:
     job = await owned_job(db, job_id, current_user.id)
     if job.status not in {"failed", "cancelled"}:
         return JobQueuedResponse(job_id=job.id)
-    return await retry_failed_job(request, db, job)
+    return await retry_failed_job(
+        request,
+        db,
+        job,
+        notify_on_complete=body.notify_on_complete if body else None,
+        miniprogram_state=body.miniprogram_state if body else None,
+    )
 
 
 @router.get("/by-key/{idempotency_key}", response_model=JobStatusResponse)
