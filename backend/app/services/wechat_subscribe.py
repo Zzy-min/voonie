@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+import asyncio
 import logging
 import re
 import threading
 import time
+from concurrent.futures import Future
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from voonie.backend.app.core.config import Settings
+from voonie.backend.app.db.models import Job
 
 logger = logging.getLogger("voonie.wechat_subscribe")
 
@@ -19,6 +25,7 @@ _VALID_MINIPROGRAM_STATES = frozenset({"developer", "trial", "formal"})
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
 
 _TOKEN_CACHE_LOCK = threading.Lock()
+_TOKEN_FETCHES: dict[tuple[str, str], Future[str]] = {}
 _TOKEN_CACHE: dict[tuple[str, str], tuple[str, float]] = {}
 
 try:
@@ -71,14 +78,39 @@ async def _get_stable_access_token(
     client: httpx.AsyncClient,
     *,
     force_refresh: bool = False,
+    rejected_token: str | None = None,
 ) -> str:
     cache_key = (settings.WECHAT_APP_ID, settings.WECHAT_APP_SECRET)
-    if not force_refresh:
+    # Inline jobs may run in separate event loops. Share the in-flight result
+    # across threads, and never hold the mutex over network I/O.
+    with _TOKEN_CACHE_LOCK:
+        cached = _TOKEN_CACHE.get(cache_key)
+        if rejected_token is not None and (cached is None or cached[0] == rejected_token):
+            _TOKEN_CACHE.pop(cache_key, None)
+            force_refresh = True
+        if not force_refresh and cached is not None and time.monotonic() < cached[1]:
+            return cached[0]
+        pending = _TOKEN_FETCHES.get(cache_key)
+        leader = pending is None
+        if leader:
+            pending = _TOKEN_FETCHES[cache_key] = Future()
+    assert pending is not None
+    if not leader:
+        return await asyncio.shield(asyncio.wrap_future(pending))
+    try:
+        token = await _fetch_token(settings, client, force_refresh)
+        pending.set_result(token)
+        return token
+    except BaseException as exc:
+        pending.set_exception(exc)
+        raise
+    finally:
         with _TOKEN_CACHE_LOCK:
-            cached = _TOKEN_CACHE.get(cache_key)
-            if cached is not None and time.monotonic() < cached[1]:
-                return cached[0]
+            _TOKEN_FETCHES.pop(cache_key, None)
 
+
+async def _fetch_token(settings: Settings, client: httpx.AsyncClient, force_refresh: bool) -> str:
+    cache_key = (settings.WECHAT_APP_ID, settings.WECHAT_APP_SECRET)
     response = await client.post(
         "https://api.weixin.qq.com/cgi-bin/stable_token",
         json={
@@ -110,7 +142,6 @@ async def send_diary_ready_notification(
     job_id: str,
     title: str | None = None,
     finished_at: datetime | None = None,
-    template_id: str | None = None,
     miniprogram_state: str = "formal",
     client: httpx.AsyncClient | None = None,
 ) -> tuple[bool, str | None]:
@@ -118,7 +149,7 @@ async def send_diary_ready_notification(
 
     Best-effort: never raises into job completion or HTTP handlers.
     """
-    resolved_template_id = (template_id or settings.WECHAT_DIARY_READY_TEMPLATE_ID or "").strip()
+    resolved_template_id = (settings.WECHAT_DIARY_READY_TEMPLATE_ID or "").strip()
     if not openid:
         return False, "wechat_binding_required"
     if not settings.WECHAT_APP_ID or not settings.WECHAT_APP_SECRET:
@@ -141,10 +172,11 @@ async def send_diary_ready_notification(
     }
 
     async def _dispatch(http_client: httpx.AsyncClient) -> tuple[bool, str | None]:
+        rejected_token = None
         for attempt in range(2):
             try:
                 token = await _get_stable_access_token(
-                    settings, http_client, force_refresh=(attempt == 1)
+                    settings, http_client, rejected_token=rejected_token
                 )
             except (httpx.HTTPError, ValueError) as exc:
                 logger.warning(
@@ -182,12 +214,13 @@ async def send_diary_ready_notification(
                 logger.warning("WeChat subscribe send returned non-dict payload for job_id=%s", job_id)
                 return False, "wechat_invalid_response"
 
-            errcode = payload.get("errcode", 0)
+            errcode = payload.get("errcode")
+            if type(errcode) is not int:
+                return False, "wechat_invalid_response"
             if errcode == 0:
                 return True, None
             if errcode == 40001 and attempt == 0:
-                with _TOKEN_CACHE_LOCK:
-                    _TOKEN_CACHE.pop((settings.WECHAT_APP_ID, settings.WECHAT_APP_SECRET), None)
+                rejected_token = token
                 continue
 
             errmsg = str(payload.get("errmsg") or "")[:200]
@@ -204,3 +237,71 @@ async def send_diary_ready_notification(
         return await _dispatch(client)
     async with httpx.AsyncClient(timeout=settings.WECHAT_LOGIN_TIMEOUT_SECONDS) as managed_client:
         return await _dispatch(managed_client)
+
+async def deliver_job_notification(
+    db: AsyncSession,
+    settings: Settings,
+    *,
+    job_id: str,
+    openid: str,
+    miniprogram_state: str,
+    client: httpx.AsyncClient | None,
+) -> tuple[bool, str | None]:
+    """Serialize API and worker claims, releasing the DB before contacting WeChat."""
+    # SQLite ignores FOR UPDATE. A no-op write serializes claimants on both
+    # SQLite and PostgreSQL without changing the visible job timestamp.
+    row = (await db.execute(
+        update(Job)
+        .where(Job.id == job_id, Job.status == "done")
+        .values(updated_at=Job.updated_at)
+        .returning(Job.request_json, Job.result_json, Job.finished_at)
+        .execution_options(synchronize_session=False)
+    )).first()
+    if row is None:
+        await db.rollback()
+        return False, "job_unavailable"
+    request_data = dict(row.request_json or {})
+    previous = request_data.get("subscribe_notification") or {}
+    if previous.get("sent"):
+        await db.commit()
+        return True, "already_delivered"
+    if previous.get("lease_until", 0) > time.time():
+        await db.commit()
+        return False, "delivery_in_progress"
+
+    claim = uuid4().hex
+    cfg = {
+        "template_id": settings.WECHAT_DIARY_READY_TEMPLATE_ID,
+        "miniprogram_state": miniprogram_state,
+        "sent": False,
+    }
+    # A crashed worker must not permanently block a later subscription.
+    timeout = max(30, 8 * settings.WECHAT_LOGIN_TIMEOUT_SECONDS)
+    request_data["subscribe_notification"] = {**cfg, "claim": claim, "lease_until": time.time() + timeout + 30}
+    await db.execute(update(Job).where(Job.id == job_id).values(request_json=request_data))
+    await db.commit()
+
+    ok = False
+    try:
+        async with asyncio.timeout(timeout):
+            ok, reason = await send_diary_ready_notification(
+                settings,
+                openid=openid,
+                job_id=job_id,
+                title=row.result_json.get("title") if isinstance(row.result_json, dict) else None,
+                finished_at=row.finished_at,
+                miniprogram_state=miniprogram_state,
+                client=client,
+            )
+    except TimeoutError:
+        reason = "wechat_network_error"
+    finally:
+        request_data["subscribe_notification"] = {**cfg, "sent": ok}
+        await db.execute(
+            update(Job)
+            .where(Job.id == job_id, Job.request_json["subscribe_notification"]["claim"].as_string() == claim)
+            .values(request_json=request_data)
+            .execution_options(synchronize_session=False)
+        )
+        await db.commit()
+    return ok, reason

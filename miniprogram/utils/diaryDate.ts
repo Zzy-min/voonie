@@ -1,4 +1,5 @@
 // Backend timestamps without an offset are UTC; date-only records stay date-only.
+const formatters = new Map<string, Intl.DateTimeFormat>();
 export function diaryDateKey(value: string, timeZone: string): string {
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
   if (!value) return "";
@@ -7,9 +8,15 @@ export function diaryDateKey(value: string, timeZone: string): string {
   const date = new Date(iso);
   if (!Number.isFinite(date.getTime())) return "";
   try {
-    const parts = new Intl.DateTimeFormat("en-US", {
-      timeZone, year: "numeric", month: "2-digit", day: "2-digit",
-    }).formatToParts(date);
+    let formatter = formatters.get(timeZone);
+    if (!formatter) {
+      formatter = new Intl.DateTimeFormat("en-US", {
+        timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+      });
+      if (formatters.size >= 32) formatters.clear();
+      formatters.set(timeZone, formatter);
+    }
+    const parts = formatter.formatToParts(date);
     const part = (type: string) => parts.find((item) => item.type === type)?.value;
     return `${part("year")}-${part("month")}-${part("day")}`;
   } catch {

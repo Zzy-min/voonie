@@ -37,9 +37,12 @@ class StorageService:
             image.convert("RGB").save(output, format="JPEG", quality=78)
             data = output.getvalue()
         try:
-            tmp_path = cache_path.with_suffix(".jpg.tmp")
-            tmp_path.write_bytes(data)
-            tmp_path.replace(cache_path)
+            tmp_path = cache_path.with_suffix(f".{uuid.uuid4().hex}.jpg.tmp")
+            try:
+                tmp_path.write_bytes(data)
+                tmp_path.replace(cache_path)
+            finally:
+                tmp_path.unlink(missing_ok=True)
         except OSError:
             pass
         return data

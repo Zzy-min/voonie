@@ -49,11 +49,15 @@ def seed_diary(app, user_id: str) -> str:
         async with app.state.db_session_factory() as db:
             job = Job(id=job_id, user_id=user_id, type="comic", status="done", stage="done",
                 progress=1, request_json={}, result_json={})
+            db.add(job)
+            await db.flush()
             artifact = DiaryArtifact(id=artifact_id, user_id=user_id, job_id=job_id, title="晚霞散步",
                 emotion_label="开心", mood_score=80, transcript_redacted="今天的日记正文",
                 companion_note="温暖的一天")
+            db.add(artifact)
+            await db.flush()
             panel = Panel(artifact_id=artifact_id, panel_no=1, storyboard_json={}, image_key="panel.png")
-            db.add_all([job, artifact, panel])
+            db.add(panel)
             await db.commit()
     asyncio.run(seed())
     return job_id

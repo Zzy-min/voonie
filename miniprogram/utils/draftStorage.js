@@ -33,7 +33,38 @@ function readDiaryDraft(key) {
   return {};
 }
 
+// Publish only the latest completed backup. A late write must never recreate
+// a submitted draft or overwrite a newer synchronous lifecycle save.
+const backups = new Map();
+let sequence = 0;
+function writeTextDraft(key, draft, isCurrent) {
+  const fs = wx.getFileSystemManager();
+  if (!fs.writeFile || !fs.renameSync) return writeDiaryDraft(key, draft);
+  try { wx.setStorageSync(key, draft); }
+  catch { return writeDiaryDraft(key, draft); }
+  const path = backupPath(key);
+  const temp = path + "." + (++sequence) + ".tmp";
+  backups.set(key, temp);
+  const cleanup = () => {
+    if (backups.get(key) === temp) backups.delete(key);
+    try { fs.unlinkSync(temp); } catch { /* no partial file */ }
+  };
+  try {
+    fs.writeFile({
+      filePath: temp, data: JSON.stringify(draft), encoding: "utf8",
+      success() {
+        if (backups.get(key) !== temp || !isCurrent()) return cleanup();
+        backups.delete(key);
+        try { fs.renameSync(temp, path); } catch { cleanup(); }
+      },
+      fail: cleanup,
+    });
+  } catch { cleanup(); }
+  return true;
+}
+
 function writeDiaryDraft(key, draft) {
+  backups.delete(key);
   let fileSaved = false;
   let storageSaved = false;
   try {
@@ -52,8 +83,9 @@ function writeDiaryDraft(key, draft) {
 }
 
 function removeDiaryDraft(key) {
+  backups.delete(key);
   try { wx.removeStorageSync(key); } catch { /* best effort */ }
   try { wx.getFileSystemManager().unlinkSync(backupPath(key)); } catch { /* best effort */ }
 }
 
-module.exports = { readDiaryDraft, writeDiaryDraft, removeDiaryDraft };
+module.exports = { writeTextDraft, readDiaryDraft, writeDiaryDraft, removeDiaryDraft };

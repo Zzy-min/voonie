@@ -14,7 +14,7 @@ let pendingWaiters: Array<(agreed: boolean) => void> = [];
 
 export function registerPrivacyPresenter(presenter: PrivacyPresenter | null): void {
   activePresenter = presenter;
-  if (activePresenter && (pendingPlatformResolves.length > 0 || pendingWaiters.length > 0)) {
+  if (activePresenter && pendingPlatformResolves.length > 0) {
     activePresenter.show(currentReferrer);
   }
 }
@@ -76,6 +76,8 @@ export function ensurePrivacyAuthorized(wxApi: any = typeof wx !== "undefined" ?
       const finish = (ok: boolean) => {
         if (settled) return;
         settled = true;
+        const index = pendingWaiters.indexOf(finish);
+        if (index >= 0) pendingWaiters.splice(index, 1);
         resolve(ok);
       };
       pendingWaiters.push(finish);

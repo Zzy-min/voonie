@@ -20,7 +20,7 @@ from voonie.backend.app.schemas.jobs import (
     JobSubscribeResponse,
 )
 from voonie.backend.app.services.guest_generation_limit import require_guest_generation_slot
-from voonie.backend.app.services.wechat_subscribe import send_diary_ready_notification
+from voonie.backend.app.services.wechat_subscribe import deliver_job_notification
 from voonie.backend.app.workers.comic_job import run_inline_comic_job
 
 
@@ -66,6 +66,7 @@ async def retry_failed_job(request: Request, db: AsyncSession, job: Job) -> JobQ
     if request.app.state.settings.ARQ_INLINE:
         context = {
             "settings": request.app.state.settings,
+            "wechat_subscribe_client": getattr(request.app.state, "wechat_subscribe_client", None),
             "inline_job_semaphore": request.app.state.inline_job_semaphore,
             "session_factory": request.app.state.db_session_factory,
             "storyboard_agent": request.app.state.storyboard_agent,
@@ -152,6 +153,7 @@ async def enqueue_comic_job(
     if request.app.state.settings.ARQ_INLINE:
         context = {
             "settings": request.app.state.settings,
+            "wechat_subscribe_client": getattr(request.app.state, "wechat_subscribe_client", None),
             "inline_job_semaphore": request.app.state.inline_job_semaphore,
             "session_factory": request.app.state.db_session_factory,
             "storyboard_agent": request.app.state.storyboard_agent,
@@ -243,7 +245,7 @@ async def subscribe_job_notification(
 ) -> JobSubscribeResponse:
     job = await owned_job(db, job_id, current_user.id)
     settings = request.app.state.settings
-    template_id = (body.template_id or settings.WECHAT_DIARY_READY_TEMPLATE_ID or "").strip()
+    template_id = (settings.WECHAT_DIARY_READY_TEMPLATE_ID or "").strip()
     if not template_id:
         return JobSubscribeResponse(job_id=job.id, subscribed=False, reason="template_unconfigured")
     if not current_user.wechat_openid:
@@ -271,30 +273,11 @@ async def subscribe_job_notification(
         await db.refresh(job)
 
     if job.status == "done":
-        existing = dict((job.request_json or {}).get("subscribe_notification") or {})
-        if existing.get("sent"):
-            return JobSubscribeResponse(
-                job_id=job.id,
-                subscribed=True,
-                delivered=True,
-                reason="already_delivered",
-            )
-        updated_req = dict(job.request_json or {})
-        updated_req["subscribe_notification"] = {
-            "template_id": template_id,
-            "miniprogram_state": body.miniprogram_state,
-            "sent": True,
-        }
-        job.request_json = updated_req
-        await db.commit()
-        title = (job.result_json or {}).get("title") if isinstance(job.result_json, dict) else None
-        ok, err_reason = await send_diary_ready_notification(
+        ok, err_reason = await deliver_job_notification(
+            db,
             settings,
             openid=current_user.wechat_openid,
             job_id=job.id,
-            title=title,
-            finished_at=job.finished_at,
-            template_id=template_id,
             miniprogram_state=body.miniprogram_state,
             client=getattr(request.app.state, "wechat_subscribe_client", None),
         )

@@ -31,6 +31,7 @@ import type {
   RawComicDiary,
   DiaryItem,
   SharePost,
+  CharacterReference,
   CharacterItem,
   PublicShareDetail,
   JobStatus,
@@ -65,7 +66,15 @@ const ACTIVE_CHARACTER_KEY = "voling_active_character_id";
 
 // ==================== 基础辅助 ====================
 
+let cachedApiBase: string | undefined;
+let cachedAccessToken: string | undefined;
+let cachedDeviceId: string | undefined;
+
 export function getApiBase(): string {
+  return cachedApiBase ?? (cachedApiBase = resolveApiBase());
+}
+
+function resolveApiBase(): string {
   const override = wx.getStorageSync(API_BASE_KEY);
   // 本地 API 覆盖只允许微信开发者工具使用。真机上的开发版、体验版和
   // 正式版共享各自持久化缓存，历史局域网地址会导致请求根本到不了服务器。
@@ -84,6 +93,7 @@ export function getApiBase(): string {
 }
 
 export function setApiBase(base: string): void {
+  cachedApiBase = undefined;
   if (base && base.trim()) {
     wx.setStorageSync(API_BASE_KEY, base.trim());
   } else {
@@ -102,6 +112,8 @@ const readRequests = new Map<string, Promise<any>>();
 import { createPool } from "./asyncPool";
 import { notifySessionChanged } from "./petConversation";
 const mediaPool = createPool(3);
+// Token rotations invalidate refresh attempts, but same-account requests may finish.
+let accountRevision = 0;
 let sessionRevision = 0;
 let diaryCacheRevision = 0;
 const diaryDetailPending = new Map<string, Promise<DiaryItem>>();
@@ -143,6 +155,7 @@ export function invalidateDiaryCache() {
 
 function setSessionUser(id: string) {
   if (id !== wx.getStorageSync("voling_session_user")) {
+    accountRevision += 1;
     sessionRevision += 1;
     invalidateDiaryCache();
     mediaDownloadCache.clear();
@@ -171,13 +184,13 @@ function mediaCachePath(url: string): string {
 export function authenticatedMediaUrl(value?: string | null, force = false): Promise<string> {
   const url = mediaUrl(value);
   if (!url || !/^https?:\/\//i.test(url)) return Promise.resolve(url);
-  const scope = getSessionScope(), version = sessionRevision;
+  const scope = getSessionScope(), version = accountRevision;
   const key = `${scope}:${url}`;
   if (force) mediaDownloadCache.delete(key);
   const cached = mediaDownloadCache.get(key);
   if (cached) { localMediaStore.touch(scope, url); return cached; }
   const filePath = mediaCachePath(key);
-  const current = () => scope === getSessionScope() && version === sessionRevision;
+  const current = () => scope === getSessionScope() && version === accountRevision;
   const download = (async () => {
     if (!scope) throw new ApiError(401, "unauthorized", "请先建立登录会话");
     const started = Date.now();
@@ -186,7 +199,11 @@ export function authenticatedMediaUrl(value?: string | null, force = false): Pro
       await new Promise<void>((resolve, reject) => wx.getFileSystemManager().access({ path: filePath, success: () => resolve(), fail: reject }));
       if (typeof wx.getImageInfo === "function") await new Promise<void>((resolve, reject) => wx.getImageInfo({ src: filePath, success: () => resolve(), fail: reject }));
       if (!current()) throw new ApiError(0, "stale_session", "账号已切换");
-      localMediaStore.register(scope, url, filePath, 0, isPinnedMedia(scope, url));
+      if (localMediaStore.cachedPath(scope, url) === filePath && localMediaStore.has(scope, url)) {
+        localMediaStore.touch(scope, url);
+      } else {
+        localMediaStore.register(scope, url, filePath, 0, isPinnedMedia(scope, url));
+      }
       return filePath;
     } catch (error) {
       if (!current()) throw error;
@@ -194,21 +211,24 @@ export function authenticatedMediaUrl(value?: string | null, force = false): Pro
     // A fixed full image also works as a cover when its optional thumbnail is absent.
     const fullUrl = url.replace(/([?&])thumbnail=true(?:&|$)/, "$1").replace(/[?&]$/, "");
     if (fullUrl !== url && localMediaStore.has(scope, fullUrl)) {
-      const full = localMediaStore.entries(scope).find((item: any) => item.url === fullUrl);
-      if (full) return full.path;
+      const full = localMediaStore.cachedPath(scope, fullUrl);
+      if (full) return full;
     }
     let refreshed = false;
     for (let attempt = 0; attempt <= MAX_SAFE_NETWORK_RETRIES; attempt++) {
       if (!current()) throw new ApiError(0, "stale_session", "账号已切换");
       try {
+        let sentRevision = sessionRevision;
         const res: any = await mediaPool(() => new Promise((resolve, reject) => {
           if (!current()) { reject(new ApiError(0, "stale_session", "账号已切换")); return; }
-          wx.request({ url, header: { Authorization: `Bearer ${getAccessToken()}` }, responseType: "arraybuffer", timeout: 25000, success: resolve, fail: reject });
+          sentRevision = sessionRevision;
+          const token = getAccessToken();
+          wx.request({ url, header: { Authorization: `Bearer ${token}` }, responseType: "arraybuffer", timeout: 25000, success: resolve, fail: reject });
         }));
         if (!current()) throw new ApiError(0, "stale_session", "账号已切换");
         if (res.statusCode === 401 && !refreshed) {
           refreshed = true;
-          if (await refreshSession()) { attempt--; continue; }
+          if (await refreshAfter401(sentRevision)) { attempt--; continue; }
         }
         if (res.statusCode < 200 || res.statusCode >= 300) throw new ApiError(res.statusCode, "media_download_failed", "插图加载失败，点按重试");
         activeMediaPaths.add(filePath);
@@ -247,15 +267,18 @@ function isPinnedMedia(scope: string, url: string): boolean {
   return Object.keys(state.pins).some((id) => state.items[id] && diaryImageUrls(state.items[id]).includes(url));
 }
 function reconcileMediaPins(scope: string) {
-  const entries = localMediaStore.entries(scope);
-  localMediaStore.pin(scope, entries.filter((item: any) => isPinnedMedia(scope, item.url)).map((item: any) => item.url), true);
-  localMediaStore.pin(scope, entries.filter((item: any) => !isPinnedMedia(scope, item.url)).map((item: any) => item.url), false);
+  const state = localDiaryStore.snapshot(scope);
+  const pinned = new Set<string>();
+  for (const id of Object.keys(state.pins)) {
+    if (state.items[id]) diaryImageUrls(state.items[id]).forEach((url) => pinned.add(url));
+  }
+  localMediaStore.reconcilePins(scope, pinned);
 }
 export async function saveDiaryOffline(id: string): Promise<void> {
   const scope = getSessionScope();
   const diary = await getDiaryDetail(id);
   if (!scope || scope !== getSessionScope()) throw new ApiError(0, "stale_session", "账号已切换");
-  if (!localDiaryStore.save(scope, diary) || !localDiaryStore.pin(scope, id, true)) throw new ApiError(0, "local_storage_full", "本机保存失败，请检查空间");
+  if (!localDiaryStore.save(scope, diary, false) || !localDiaryStore.pin(scope, id, true)) throw new ApiError(0, "local_storage_full", "本机保存失败，请检查空间");
   const urls = diaryImageUrls(diary);
   // Pin as downloads complete as well, so failed partial saves remain protected.
   await Promise.all(urls.map((url) => authenticatedMediaUrl(url)));
@@ -282,22 +305,32 @@ export function registerLocalRecording(path: string, localId: string, entryDate:
 }
 
 export function getDeviceId(): string {
+  if (cachedDeviceId) return cachedDeviceId;
   let id = wx.getStorageSync(DEVICE_KEY);
   if (!id || String(id).length < 8) {
     // 后端要求 device_id 至少 8 字符
     id = "mp-" + Math.random().toString(36).slice(2, 10) + "-" + Date.now();
     wx.setStorageSync(DEVICE_KEY, id);
   }
+  cachedDeviceId = id;
   return id;
 }
 
 export function getAccessToken(): string {
-  return wx.getStorageSync(ACCESS_TOKEN_KEY) || "";
+  if (!cachedAccessToken) cachedAccessToken = wx.getStorageSync(ACCESS_TOKEN_KEY) || "";
+  return cachedAccessToken || "";
 }
 
 export function setTokens(access: string, refresh?: string) {
+  if (access) accountRevision++;
+  storeTokens(access, refresh);
+}
+
+function storeTokens(access: string, refresh?: string) {
+  sessionRevision++;
   if (access) {
     wx.setStorageSync(ACCESS_TOKEN_KEY, access);
+    cachedAccessToken = access;
     const claims = decodeJwtPayload(access);
     if (claims?.sub) setSessionUser(claims.sub);
   }
@@ -305,10 +338,12 @@ export function setTokens(access: string, refresh?: string) {
 }
 
 export function clearTokens() {
+  sessionRevision++;
+  cachedAccessToken = undefined;
   wx.removeStorageSync(ACCESS_TOKEN_KEY);
   wx.removeStorageSync(REFRESH_TOKEN_KEY);
   wx.removeStorageSync("voling_session_user");
-  sessionRevision += 1;
+  accountRevision += 1;
   invalidateDiaryCache();
   mediaDownloadCache.clear();
   notifySessionChanged();
@@ -372,8 +407,25 @@ export async function ensureSession(): Promise<boolean> {
   return refreshToken ? refreshSession() : false;
 }
 
-export async function refreshSession(): Promise<boolean> {
-  const revision = sessionRevision;
+let refreshPromise: Promise<boolean> | null = null;
+let refreshRevision = -1;
+
+export function refreshSession(): Promise<boolean> {
+  if (refreshPromise && refreshRevision === sessionRevision) return refreshPromise;
+  refreshRevision = sessionRevision;
+  const pending = rotateTokens(sessionRevision, accountRevision).finally(() => {
+    if (refreshPromise === pending) refreshPromise = null;
+  });
+  refreshPromise = pending;
+  return pending;
+}
+
+function refreshAfter401(sentRevision: number): Promise<boolean> {
+  // Delayed responses can arrive after the shared refresh already finished.
+  return sentRevision !== sessionRevision ? Promise.resolve(Boolean(getAccessToken())) : refreshSession();
+}
+
+async function rotateTokens(revision: number, account: number): Promise<boolean> {
   const refreshToken = wx.getStorageSync(REFRESH_TOKEN_KEY);
   if (!refreshToken) return false;
 
@@ -383,14 +435,15 @@ export async function refreshSession(): Promise<boolean> {
       { method: "POST", data: { refresh_token: refreshToken } },
       false // 刷新接口自身不再触发 401 刷新，避免递归
     );
+    if (revision !== sessionRevision || account !== accountRevision) return false;
     if (res && res.access_token) {
-      setTokens(res.access_token, res.refresh_token);
+      storeTokens(res.access_token, res.refresh_token);
       return true;
     }
     return false;
   } catch (error) {
     if (recoverableReadError(error)) throw error;
-    if (revision === sessionRevision) clearTokens();
+    if (revision === sessionRevision && account === accountRevision && error instanceof ApiError && error.status === 401) clearTokens();
     return false;
   }
 }
@@ -504,15 +557,17 @@ export async function registerUser(
 }
 
 export async function getCurrentUser(): Promise<UserProfile | null> {
+  const revision = accountRevision;
   try {
     const user = await request<UserProfile>("/api/v1/auth/me");
+    if (revision !== accountRevision) throw new ApiError(0, "stale_session", "账号已切换");
     setSessionUser(user.id);
     try { wx.setStorageSync(`voling_profile:${user.id}`, user); } catch {}
     return user;
   } catch (err) {
     // 仅确认的鉴权失效代表“未登录”；断网/超时/服务端错误必须上抛，
     // 让启动页保留现有凭证并展示可恢复的网络错误。
-    if (err instanceof ApiError && err.status === 401) {
+    if (err instanceof ApiError && err.status === 401 && revision === accountRevision) {
       clearTokens();
       return null;
     }
@@ -527,12 +582,13 @@ export function getSavedUser(): UserProfile | null {
 }
 
 export async function logoutUser(): Promise<void> {
+  const revision = accountRevision;
   try {
     await request("/api/v1/auth/logout", { method: "POST" });
   } catch {
     // ignore
   } finally {
-    clearTokens();
+    if (revision === accountRevision) clearTokens();
   }
 }
 
@@ -626,6 +682,8 @@ export async function deleteCharacterReference(characterId: string, referenceId:
 
 export async function uploadCharacterReference(characterId: string, filePath: string, retry = true): Promise<CharacterReference> {
   const token = getAccessToken();
+  const sentRevision = sessionRevision;
+  const revision = accountRevision;
   return await new Promise((resolve, reject) => {
     wx.uploadFile({
       url: `${getApiBase()}/api/v1/characters/${encodeURIComponent(characterId)}/references`,
@@ -634,17 +692,19 @@ export async function uploadCharacterReference(characterId: string, filePath: st
       formData: { kind: "front" },
       header: { Authorization: token ? `Bearer ${token}` : "" },
       success: async (res) => {
+        if (revision !== accountRevision) { reject(new ApiError(0, "stale_session", "账号已切换")); return; }
         if (res.statusCode >= 200 && res.statusCode < 300) {
           try { resolve(JSON.parse(res.data as string)); }
           catch { reject(new ApiError(res.statusCode, "parse_error", "参考图上传结果解析失败")); }
           return;
         }
         if (res.statusCode === 401 && retry) {
-          if (!refreshPromise) refreshPromise = refreshSession().catch(() => false).finally(() => { refreshPromise = null; });
-          if (await refreshPromise) {
-            try { resolve(await uploadCharacterReference(characterId, filePath, false)); }
-            catch (error) { reject(error); }
-          } else reject(new ApiError(401, "unauthorized", "登录会话已过期，请重新登录"));
+          try {
+            const refreshed = await refreshAfter401(sentRevision);
+            if (revision !== accountRevision) throw new ApiError(0, "stale_session", "账号已切换");
+            if (!refreshed) throw new ApiError(401, "unauthorized", "登录会话已过期，请重新登录");
+            resolve(await uploadCharacterReference(characterId, filePath, false));
+          } catch (error) { reject(error); }
           return;
         }
         let message = "参考图上传失败，请重试";
@@ -690,7 +750,8 @@ export async function uploadVoiceFile(
 ): Promise<{ transcript: string; entry_id: string }> {
   const apiBase = getApiBase();
   const token = getAccessToken();
-  const revision = sessionRevision;
+  const sentRevision = sessionRevision;
+  const revision = accountRevision;
   const started = Date.now();
   let sentMs: number | null = null;
   let serverTiming = "";
@@ -731,7 +792,7 @@ export async function uploadVoiceFile(
       },
       success: async (res) => {
         if (settled) return;
-        if (revision !== sessionRevision) {
+        if (revision !== accountRevision) {
           finishReject(new ApiError(0, "stale_session", "账号已切换"));
           return;
         }
@@ -753,14 +814,9 @@ export async function uploadVoiceFile(
             finishReject(new ApiError(res.statusCode, "parse_error", "语音上传结果解析失败"));
           }
         } else if (res.statusCode === 401 && retry) {
-          if (!refreshPromise) {
-            refreshPromise = refreshSession().finally(() => {
-              refreshPromise = null;
-            });
-          }
           let refreshed: boolean;
-          try { refreshed = await refreshPromise; } catch (error) { finishReject(error); return; }
-          if (revision !== sessionRevision) {
+          try { refreshed = await refreshAfter401(sentRevision); } catch (error) { finishReject(error); return; }
+          if (revision !== accountRevision) {
             finishReject(new ApiError(0, "stale_session", "账号已切换"));
             return;
           }
@@ -771,11 +827,11 @@ export async function uploadVoiceFile(
               finishReject(retryErr);
             }
           } else {
-            clearTokens();
+            if (sentRevision === sessionRevision) clearTokens();
             finishReject(new ApiError(401, "unauthorized", "登录会话已过期，请重新登录"));
           }
         } else if (res.statusCode === 401) {
-          clearTokens();
+          if (sentRevision === sessionRevision) clearTokens();
           finishReject(new ApiError(401, "unauthorized", "登录会话已过期，请重新登录"));
         } else {
           finishReject(new ApiError(res.statusCode, "upload_failed", "语音上传转写失败，请稍后重试"));
@@ -783,7 +839,7 @@ export async function uploadVoiceFile(
       },
       fail: (err) => {
         if (settled) return;
-        if (revision !== sessionRevision) {
+        if (revision !== accountRevision) {
           finishReject(new ApiError(0, "stale_session", "账号已切换"));
           return;
         }
@@ -794,7 +850,7 @@ export async function uploadVoiceFile(
           clearTimeout(timeoutTimer);
           setTimeout(async () => {
             try {
-              if (revision !== sessionRevision) throw new ApiError(0, "stale_session", "账号已切换");
+              if (revision !== accountRevision) throw new ApiError(0, "stale_session", "账号已切换");
               finishResolve(await uploadVoiceFile(
                 tempFilePath,
                 localId,
@@ -873,7 +929,7 @@ export function saveQuickNoteDiary(params: {
     date_label: formatDateLabel(createdIso),
     panels: [],
     tags: ["仅存文字"],
-    edit_version: 1,
+    edit_version: 0,
   };
   if (scope) {
     localDiaryStore.save(scope, item);
@@ -885,6 +941,14 @@ export function saveQuickNoteDiary(params: {
   return item;
 }
 
+function readBase64(filePath: string): Promise<string> {
+  return new Promise((resolve, reject) => wx.getFileSystemManager().readFile({
+    filePath, encoding: "base64",
+    success: (result) => resolve(result.data as string),
+    fail: reject,
+  }));
+}
+
 export async function createComicJob(
   entryId: string,
   idempotencyKey = ensureIdempotencyKey(),
@@ -892,6 +956,7 @@ export async function createComicJob(
   reference?: { filePath?: string; type: "subject" | "style" | "scene" | "tone" | "combined"; id?: string; ids?: string[] },
   generation?: { stylePreset?: "chibi_manga" | "warm_watercolor" | "anime_cel" | "retro_comic"; aspectRatio?: "1:1" | "4:3" | "3:4" }
 ): Promise<{ job_id: string; status: string }> {
+  const revision = accountRevision;
   const official = characterId.startsWith("official:")
     ? getOfficialCharacter(characterId)
     : undefined;
@@ -902,13 +967,7 @@ export async function createComicJob(
           appearance_prompt: official.appearancePrompt,
           style_preset: official.stylePreset,
         },
-        ref_image_b64: (() => {
-          try {
-            return wx.getFileSystemManager().readFileSync(official.avatar.replace(/^\//, ""), "base64") as string;
-          } catch {
-            return undefined;
-          }
-        })(),
+        ref_image_b64: reference?.filePath ? undefined : await readBase64(official.avatar.replace(/^\//, "")).catch(() => undefined),
       }
     : (characterId ? { character_id: characterId } : undefined);
   let referenceData: Record<string, string> = {};
@@ -919,10 +978,11 @@ export async function createComicJob(
     }
     const labels = { subject: "主体", style: "画风", scene: "场景", tone: "色调", combined: "综合" };
     referenceData = {
-      ref_image_b64: wx.getFileSystemManager().readFileSync(reference.filePath, "base64") as string,
+      ref_image_b64: await readBase64(reference.filePath),
       custom_style: `参考图用途：${labels[reference.type]}参考。保持日记事实与段落语义，不照搬图片中的文字。`,
     };
   }
+  if (revision !== accountRevision) throw new ApiError(0, "stale_session", "账号已切换");
   if (reference?.id) referenceData.reference_id = reference.id;
   const data = Object.assign({}, characterData || {}, referenceData, {
     style_preset_override: generation?.stylePreset,
@@ -939,7 +999,7 @@ export async function createComicJob(
     }
   );
   } catch (error: any) {
-    if (error.status && error.status < 500) throw error;
+    if (revision !== accountRevision || (error.status && error.status < 500)) throw error;
     const recovered = await findJobByKey(idempotencyKey).catch(() => null);
     if (recovered) return { job_id: recovered.job_id, status: recovered.status };
     throw error;
@@ -966,7 +1026,8 @@ export async function uploadDiaryReference(
   retry = true
 ): Promise<{ id: string; image_url: string }> {
   const token = getAccessToken();
-  const revision = sessionRevision;
+  const sentRevision = sessionRevision;
+  const revision = accountRevision;
   return await new Promise((resolve, reject) => {
     const task = wx.uploadFile({
       url: `${getApiBase()}/api/v1/entries/${encodeURIComponent(entryId)}/references`,
@@ -979,7 +1040,7 @@ export async function uploadDiaryReference(
       },
       header: { Authorization: token ? `Bearer ${token}` : "" },
       success: async (res) => {
-        if (revision !== sessionRevision) { reject(new ApiError(0, "stale_session", "账号已切换")); return; }
+        if (revision !== accountRevision) { reject(new ApiError(0, "stale_session", "账号已切换")); return; }
         if (res.statusCode >= 200 && res.statusCode < 300) {
           try { resolve(JSON.parse(res.data as string)); }
           catch { reject(new ApiError(res.statusCode, "parse_error", "参考图上传结果解析失败")); }
@@ -987,8 +1048,8 @@ export async function uploadDiaryReference(
         }
         if (res.statusCode === 401 && retry) {
           try {
-            if (await refreshSession()) {
-              if (revision !== sessionRevision) throw new ApiError(0, "stale_session", "账号已切换");
+            if (await refreshAfter401(sentRevision)) {
+              if (revision !== accountRevision) throw new ApiError(0, "stale_session", "账号已切换");
               resolve(await uploadDiaryReference(entryId, filePath, options, false));
               return;
             }
@@ -1037,8 +1098,12 @@ export async function waitForJob(
   const deadline = Date.now() + 180000;
   let consecutiveNetworkErrors = 0;
   const maxConsecutiveNetworkErrors = 5;
+  const revision = accountRevision;
+  let previous: JobStatus | undefined;
+  let interval = 1500;
 
   while (Date.now() < deadline) {
+    if (revision !== accountRevision) throw new ApiError(0, "stale_session", "账号已切换");
     // 页面销毁后应静默停止轮询（由调用方通过 shouldContinue 提供终止信号）
     if (shouldContinue && !shouldContinue()) throw new JobCanceledError();
 
@@ -1050,7 +1115,7 @@ export async function waitForJob(
       // 请求过程中页面可能已被销毁：若已取消则直接静默退出，不抛网络错误
       if (shouldContinue && !shouldContinue()) throw new JobCanceledError();
       const retryable = !(err instanceof ApiError) || err.status === 0 || err.status === 429 || err.status >= 500;
-      if (!retryable) throw err;
+      if (!retryable || revision !== accountRevision) throw err;
       consecutiveNetworkErrors++;
       if (consecutiveNetworkErrors < maxConsecutiveNetworkErrors && Date.now() < deadline) {
         const remainingMs = deadline - Date.now();
@@ -1061,7 +1126,10 @@ export async function waitForJob(
     }
     if (shouldContinue && !shouldContinue()) throw new JobCanceledError();
 
-    if (onProgress) onProgress(status);
+    const changed = !previous || previous.status !== status.status ||
+      previous.stage !== status.stage || previous.progress !== status.progress;
+    if (changed) onProgress?.(status);
+    previous = status;
 
     if (status.status === "done") return status;
     if (status.status === "failed" || status.status === "cancelled") {
@@ -1070,7 +1138,8 @@ export async function waitForJob(
 
     const remainingMs = deadline - Date.now();
     if (remainingMs > 0) {
-      await new Promise((r) => setTimeout(r, Math.min(2000, remainingMs)));
+      await new Promise((r) => setTimeout(r, Math.min(interval, remainingMs)));
+      interval = Math.min(4000, interval + 500);
     }
   }
   throw new ApiError(408, "timeout", "日记生成耗时较长，已在后台为您继续生成，可稍后到书架查看");
@@ -1181,7 +1250,7 @@ function refreshDiaryDetail(id: string): Promise<DiaryItem> {
     if (scope !== getSessionScope() || version !== diaryCacheRevision) throw new ApiError(0, "stale_session", "页面数据已更新");
     const diary = mapDiary(raw);
     const previous = localDiaryStore.get(scope, id);
-    const saved = localDiaryStore.save(scope, diary);
+    const saved = localDiaryStore.save(scope, diary, false);
     diarySyncLabels.set(scope, saved ? "" : "已同步，本机保存失败；请检查可用空间");
     if (JSON.stringify(previous) !== JSON.stringify(diary)) notifyDiaryUpdate(scope, id);
     return diary;
@@ -1363,7 +1432,6 @@ export async function getWeeklyLetter(days = 7): Promise<WeeklyLetter | null> {
 
 // ==================== 统一网络请求包装 ====================
 
-let refreshPromise: Promise<boolean> | null = null;
 const MAX_SAFE_NETWORK_RETRIES = 2;
 
 function isReplaySafe(method: string, headers: Record<string, string>): boolean {
@@ -1378,7 +1446,7 @@ function request<T = any>(path: string, options: Parameters<typeof requestAttemp
   // Only share overlapping reads. Include origin, credentials and session
   // revision; completed responses are not cached here.
   if ((options.method || "GET") !== "GET") return requestAttempt<T>(path, options);
-  const key = JSON.stringify([getApiBase(), sessionRevision, getAccessToken(), path, options]);
+  const key = JSON.stringify([getApiBase(), accountRevision, getAccessToken(), path, options]);
   const pending = readRequests.get(key);
   if (pending) return pending;
   const promise = requestAttempt<T>(path, options).finally(() => {
@@ -1401,9 +1469,10 @@ async function requestAttempt<T = any>(
   networkAttempt = 0
 ): Promise<T> {
   const url = `${getApiBase()}${path}`;
-  const revision = sessionRevision;
+  const revision = accountRevision;
   const started = Date.now();
   const token = getAccessToken();
+  const sentRevision = sessionRevision;
   const deviceId = getDeviceId();
 
   const headers: Record<string, string> = Object.assign({
@@ -1422,7 +1491,7 @@ async function requestAttempt<T = any>(
       header: headers,
       timeout: options.timeout ?? 25000,
       success: async (res) => {
-        if (revision !== sessionRevision) { reject(new ApiError(0, "stale_session", "账号已切换")); return; }
+        if (revision !== accountRevision) { reject(new ApiError(0, "stale_session", "账号已切换")); return; }
         console.info("voling.performance", { stage: "request", ms: Date.now() - started, status: res.statusCode });
         if (res.statusCode >= 200 && res.statusCode < 300) {
           resolve(res.data as T);
@@ -1435,21 +1504,16 @@ async function requestAttempt<T = any>(
           // Idempotency-Key 的安全写入，避免发布等非幂等请求被重复提交。
           setTimeout(async () => {
             try {
-              if (revision !== sessionRevision) throw new ApiError(0, "stale_session", "账号已切换");
+              if (revision !== accountRevision) throw new ApiError(0, "stale_session", "账号已切换");
               resolve(await requestAttempt<T>(path, options, retry, true, networkAttempt + 1));
             } catch (retryErr) {
               reject(retryErr);
             }
           }, retryDelay(networkAttempt));
         } else if (res.statusCode === 401 && retry) {
-          if (!refreshPromise) {
-            refreshPromise = refreshSession().finally(() => {
-              refreshPromise = null;
-            });
-          }
           let refreshed: boolean;
-          try { refreshed = await refreshPromise; } catch (error) { reject(error); return; }
-          if (revision !== sessionRevision) { reject(new ApiError(0, "stale_session", "账号已切换")); return; }
+          try { refreshed = await refreshAfter401(sentRevision); } catch (error) { reject(error); return; }
+          if (revision !== accountRevision) { reject(new ApiError(0, "stale_session", "账号已切换")); return; }
           if (refreshed) {
             try {
               const retryRes = await requestAttempt<T>(path, options, false, networkRetry, networkAttempt);
@@ -1458,10 +1522,14 @@ async function requestAttempt<T = any>(
               reject(retryErr);
             }
           } else {
-            clearTokens();
+            if (sentRevision === sessionRevision) clearTokens();
             reject(new ApiError(401, "unauthorized", "登录会话已过期，请重新登录"));
           }
         } else {
+          if (res.statusCode === 401 && sentRevision !== sessionRevision) {
+            reject(new ApiError(0, "stale_session", "登录凭证已更新"));
+            return;
+          }
           const body: any = res.data || {};
           const backendError = body.error || {};
           const detail = body.detail || backendError.message;
@@ -1474,7 +1542,7 @@ async function requestAttempt<T = any>(
         }
       },
       fail: (err) => {
-        if (revision !== sessionRevision) { reject(new ApiError(0, "stale_session", "账号已切换")); return; }
+        if (revision !== accountRevision) { reject(new ApiError(0, "stale_session", "账号已切换")); return; }
         const rawMessage = err.errMsg || "";
         const isDomainError = /domain|合法域名|not in domain list/i.test(rawMessage);
         if (
@@ -1484,7 +1552,7 @@ async function requestAttempt<T = any>(
         ) {
           setTimeout(async () => {
             try {
-              if (revision !== sessionRevision) throw new ApiError(0, "stale_session", "账号已切换");
+              if (revision !== accountRevision) throw new ApiError(0, "stale_session", "账号已切换");
               resolve(await requestAttempt<T>(path, options, retry, true, networkAttempt + 1));
             } catch (retryErr) {
               reject(retryErr);

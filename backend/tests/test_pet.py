@@ -398,6 +398,7 @@ def test_pet_chat_isolates_other_users_diaries():
                     id=other_job_id, user_id=other_id, type="comic", status="done", stage="done", progress=1,
                     request_json={"entry_id": other_entry_id}, result_json={"entry_id": other_entry_id},
                 ))
+                await session.flush()
                 session.add(DiaryArtifact(
                     user_id=other_id, job_id=other_job_id, entry_id=other_entry_id, title="别人的纽约旅行",
                     emotion_label="开心", mood_score=9, companion_note="别人的纽约旅行暗号是紫藤港口229。",

@@ -188,7 +188,7 @@ async def create_voice_entry(
                 content_hasher.update(chunk)
                 if len(header) < 16:
                     header.extend(chunk[: 16 - len(header)])
-                output.write(chunk)
+                await asyncio.to_thread(output.write, chunk)
         if size == 0:
             raise ApiError(400, "empty_audio", "Audio file is empty")
         content_type = resolve_audio_content_type(declared_type, bytes(header))

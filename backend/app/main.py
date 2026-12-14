@@ -16,7 +16,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from redis.exceptions import RedisError
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from voonie.backend.app.db.engine import database_engine
 
 from voonie.backend.app.api.routers import auth, entries, health, jobs
 from voonie.backend.app.api.deps import TEST_USER_ID, get_current_user
@@ -61,6 +62,11 @@ def build_lifespan(app_settings: Settings):
                 )
         http_client = httpx.AsyncClient()
         app.state.http_client = http_client
+        app.state.wechat_subscribe_client = http_client
+        hardware_recovery = None
+        if app_settings.HARDWARE_ENABLED:
+            from voonie.backend.app.services.hardware import recovery_loop
+            hardware_recovery = asyncio.create_task(recovery_loop(app))
         app.state.content_review = ContentReview(app_settings, http_client)
         if not app_settings.ARQ_INLINE:
             try:
@@ -75,6 +81,9 @@ def build_lifespan(app_settings: Settings):
         try:
             yield
         finally:
+            if hardware_recovery:
+                hardware_recovery.cancel()
+                await asyncio.gather(hardware_recovery, return_exceptions=True)
             if app.state.inline_tasks:
                 await asyncio.gather(*app.state.inline_tasks, return_exceptions=True)
             if app.state.arq_pool is not None:
@@ -94,11 +103,16 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         lifespan=build_lifespan(app_settings),
     )
     app.state.settings = app_settings
-    app.state.db_engine = create_async_engine(app_settings.DATABASE_URL)
+    app.state.db_engine = database_engine(app_settings.DATABASE_URL)
     app.state.db_session_factory = async_sessionmaker(app.state.db_engine, expire_on_commit=False)
     app.state.redis = None
     app.state.arq_pool = None
     app.state.inline_tasks = set()
+    app.state.hardware_semaphore = asyncio.Semaphore(2)
+    app.state.hardware_inflight = set()
+    from voonie.backend.app.services.hardware_body_limit import HardwareBodyLimit
+    app.add_middleware(HardwareBodyLimit, path=f"{app_settings.API_PREFIX}/hardware/recordings",
+                       max_bytes=min(app_settings.MAX_AUDIO_BYTES, 4_000_000) + 16384)
     app.state.inline_job_semaphore = asyncio.Semaphore(app_settings.INLINE_JOB_CONCURRENCY)
     app.state.storage = StorageService(app_settings)
     app.state.storyboard_agent = StoryboardAgent(app_settings=app_settings)
@@ -196,33 +210,13 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     ):
         if Path(filename).name != filename:
             raise ApiError(404, "media_not_found", "Media not found")
-        artifacts = (await db.scalars(
-            select(DiaryArtifact).where(DiaryArtifact.user_id == current_user.id)
-        )).all()
-        owned_keys = {
-            key for artifact in artifacts
-            for key in [artifact.composite_key, *(artifact.panel_keys_json or [])]
-            if key
-        }
-        artifact_ids = [artifact.id for artifact in artifacts]
-        if artifact_ids:
-            panels = (await db.scalars(select(Panel).where(Panel.artifact_id.in_(artifact_ids)))).all()
-            owned_keys.update(panel.image_key for panel in panels if panel.image_key)
-        character_keys = (await db.scalars(
-            select(CharacterReference.media_key)
-            .join(Character, Character.id == CharacterReference.character_id)
-            .where(Character.user_id == current_user.id)
-        )).all()
-        owned_keys.update(character_keys)
-        diary_reference_keys = (await db.scalars(
-            select(DiaryReference.media_key).where(DiaryReference.user_id == current_user.id)
-        )).all()
-        owned_keys.update(diary_reference_keys)
-        matched = next((key for key in owned_keys if Path(key).name == filename), None)
-        if matched is None:
+        if filename in {"", ".", ".."} or "\\" in filename:
+            raise ApiError(404, "media_not_found", "Media not found")
+        from voonie.backend.app.services.media_access import owns_media
+        if not await owns_media(db, current_user.id, filename, app_settings.TEMP_MEDIA_DIR):
             raise ApiError(404, "media_not_found", "Media not found")
         media_path = app_settings.TEMP_MEDIA_DIR / filename
-        if not media_path.is_file():
+        if media_path.is_symlink() or not media_path.is_file():
             raise ApiError(404, "media_not_found", "Media not found")
         if thumbnail:
             # Ownership is checked above for every request, including thumbnails.

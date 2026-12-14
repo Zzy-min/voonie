@@ -17,7 +17,7 @@ function decodeQueryString(raw) {
     if (!raw.includes('=')) decoded = decodeURIComponent(raw);
   } catch (e) { return null; }
   if (decoded === '') return {};
-  const out = {};
+  const out = Object.create(null);
   for (const part of decoded.split('&')) {
     if (part === '') continue;
     const eq = part.indexOf('=');
@@ -42,8 +42,9 @@ function parseHandoff(event) {
   const route = event.path.replace(/^\//, '');
   const keys = route === RECORD ? ['date', 'fromAgent', 'text'] : route === AUTH ? ['date', 'fromAgent', 'returnPage'] : route === CALENDAR ? ['date', 'fromAgent'] : ['fromAgent'];
   if (!query || typeof query !== 'object' || Array.isArray(query) || Object.keys(query).some(k => !keys.includes(k))) return null;
+  query = Object.assign(Object.create(null), query);
   if (query.returnPage !== undefined && query.returnPage !== 'bookshelf') return null;
-  if (query.text !== undefined && (typeof query.text !== 'string' || !query.text.trim() || query.text.length > 2000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(query.text))) return null;
+  if (query.text !== undefined && (typeof query.text !== 'string' || !query.text.trim() || query.text.length > 2000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u206f]/.test(query.text))) return null;
   if (query.fromAgent !== undefined && query.fromAgent !== '1') return null;
   const date = query.date;
   if (date !== undefined) {
@@ -52,7 +53,10 @@ function parseHandoff(event) {
     const check = new Date(Date.UTC(y, m - 1, d));
     if (y < 1900 || y > 2100 || check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) return null;
   }
-  const suffix = [date ? 'date=' + date : '', query.fromAgent ? 'fromAgent=1' : '', query.returnPage ? 'returnPage=bookshelf' : '', query.text !== undefined ? 'text=' + encodeURIComponent(query.text) : ''].filter(Boolean).join('&');
+  let encodedText;
+  try { encodedText = query.text === undefined ? '' : encodeURIComponent(query.text); }
+  catch { return null; }
+  const suffix = [date ? 'date=' + date : '', query.fromAgent ? 'fromAgent=1' : '', query.returnPage ? 'returnPage=bookshelf' : '', query.text !== undefined ? 'text=' + encodedText : ''].filter(Boolean).join('&');
   return { date, ...(query.text !== undefined ? {text: query.text} : {}), ...(query.returnPage ? {returnPage: query.returnPage} : {}), ...(query.fromAgent ? { fromAgent: true } : {}), url: '/' + route + (suffix ? '?' + suffix : '') };
 }
 

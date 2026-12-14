@@ -328,6 +328,7 @@ async def hardware_voice_chat(
                 or wav.getsampwidth() != 2
                 or wav.getframerate() != 16000
                 or not 0 < duration <= 30
+                or len(wav.readframes(wav.getnframes())) != wav.getnframes() * wav.getnchannels() * 2
             ):
                 raise ValueError
     except (wave.Error, EOFError, ValueError, ZeroDivisionError):
@@ -337,41 +338,44 @@ async def hardware_voice_chat(
     if not asr or not getattr(asr, "supports_real_transcription", False):
         raise ApiError(503, "asr_not_configured", "语音识别服务暂不可用")
 
-    transcript = await asr.transcribe(bytes(buf), filename="chat.wav")
-    if not transcript or not transcript.strip():
-        reply_text = "我好像没有听清，能再说一遍吗？"
-    else:
-        user = await db.get(User, device.user_id)
-        if not user:
-            raise ApiError(401, "invalid_device_token", "用户不存在或已解绑")
+    from voonie.backend.app.services.hardware_speech import synthesize_ima
 
-        pet_agent = getattr(request.app.state, "pet_agent", None)
-        if pet_agent:
-            turn = await pet_agent.classify_message(transcript)
-            if not turn.allowed:
-                reply_text = "作为你的专属陪伴小宠物，我只能陪你聊天、分享心情和日常日记哦。"
-            else:
-                user_nickname = user.nickname or "小主人"
-                chat_res = await pet_agent.chat(
-                    message=transcript,
-                    pet_name="Vonnie",
-                    pet_type="dog",
-                    user_nickname=user_nickname,
-                    scope_checked=True,
-                    response_style=turn.response_style,
-                )
-                reply_text = chat_res.reply
+    try:
+        transcript = await asr.transcribe(bytes(buf), filename="chat.wav")
+        if not transcript or not transcript.strip():
+            reply_text = "我好像没有听清，能再说一遍吗？"
         else:
-            reply_text = f"听到了你的声音：{transcript}。Vonnie 一直在身边陪着你。"
+            user = await db.get(User, device.user_id)
+            if not user:
+                raise ApiError(401, "invalid_device_token", "用户不存在或已解绑")
 
-    from voonie.backend.app.services.hardware_speech import pcm_to_ima
-    speech_provider = getattr(request.app.state, "hardware_speech_provider", None)
-    if speech_provider:
-        pcm = await speech_provider.synthesize(reply_text, "cosyvoice-v1", "longwan")
-    else:
-        pcm = b"\x00\x00" * 16000
+            pet_agent = getattr(request.app.state, "pet_agent", None)
+            if pet_agent:
+                turn = await pet_agent.classify_message(transcript)
+                if not turn.allowed:
+                    reply_text = "作为你的专属陪伴小宠物，我只能陪你聊天、分享心情和日常日记哦。"
+                else:
+                    user_nickname = user.nickname or "小主人"
+                    chat_res = await pet_agent.chat(
+                        message=transcript,
+                        pet_name="Vonnie",
+                        pet_type="dog",
+                        user_nickname=user_nickname,
+                        scope_checked=True,
+                        response_style=turn.response_style,
+                    )
+                    reply_text = chat_res.reply
+            else:
+                reply_text = f"听到了你的声音：{transcript}。Vonnie 一直在身边陪着你。"
 
-    ima_bytes = pcm_to_ima(pcm)
+        settings = request.app.state.settings
+        ima_bytes = await synthesize_ima(
+            request.app, reply_text, settings.HARDWARE_TTS_MODEL, settings.HARDWARE_TTS_VOICE,
+        )
+    except ApiError:
+        raise
+    except Exception:
+        raise ApiError(503, "hardware_chat_unavailable", "语音服务暂不可用") from None
     return Response(
         ima_bytes,
         media_type="application/octet-stream",

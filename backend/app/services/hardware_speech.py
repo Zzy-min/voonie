@@ -8,6 +8,7 @@ import re
 import subprocess
 import tempfile
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -48,7 +49,7 @@ def result_url(value):
 async def bounded_download(client, url):
     data = bytearray()
     async with client.stream(
-        "GET", result_url(url), follow_redirects=False
+        "GET", result_url(url), follow_redirects=False, timeout=45
     ) as response:
         response.raise_for_status()
         async for chunk in response.aiter_bytes(65536):
@@ -180,20 +181,21 @@ def ima_to_pcm(blob):
 
 
 class DashScopeSpeech:
-    def __init__(self, settings):
+    def __init__(self, settings, client=None):
+        self.client = client
         self.key = settings.DASHSCOPE_API_KEY
 
     async def synthesize(self, text, model, voice):
         if not self.key:
             raise ValueError("speech credentials unavailable")
         pcm = bytearray()
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(45), follow_redirects=False
-        ) as client:
+        pool = nullcontext(self.client) if self.client is not None else httpx.AsyncClient()
+        async with pool as client:
             for offset in range(0, len(text), 500):
                 response = await client.post(
                     "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation",
                     headers={"Authorization": "Bearer " + self.key},
+                    timeout=45, follow_redirects=False,
                     json={
                         "model": model,
                         "input": {
@@ -213,7 +215,23 @@ class DashScopeSpeech:
                 pcm.extend(chunk)
         # 16 kHz s16le is 32KB/s, faster than the device link, so the board would
         # have to finish the whole download before speaking. IMA is about 8KB/s.
-        return pcm_to_ima(bytes(pcm))
+        return await asyncio.to_thread(pcm_to_ima, bytes(pcm))
+
+
+async def synthesize_ima(app, text, model, voice):
+    """Accept legacy raw PCM providers and native IMA without re-encoding."""
+    provider = getattr(app.state, "hardware_speech_provider", None) or DashScopeSpeech(
+        app.state.settings, getattr(app.state, "http_client", None),
+    )
+    async with asyncio.timeout(240):
+        audio = await provider.synthesize(text, model, voice)
+        if not isinstance(audio, bytes) or not 0 < len(audio) <= MAX_PCM or len(audio) % 2:
+            raise ValueError("invalid speech audio")
+        if audio.startswith(IMA_MAGIC):
+            if len(audio) == len(IMA_MAGIC):
+                raise ValueError("empty speech audio")
+            return audio
+        return await asyncio.to_thread(pcm_to_ima, audio)
 
 
 def root(app):
@@ -336,13 +354,7 @@ async def generate(app, data, text):
             if not device:
                 raise ValueError("device unavailable")
             await validate(db, data, device)
-        provider = getattr(
-            app.state, "hardware_speech_provider", None
-        ) or DashScopeSpeech(app.state.settings)
-        async with asyncio.timeout(240):
-            pcm = await provider.synthesize(text, data["model"], data["voice"])
-        if not isinstance(pcm, bytes) or not 0 < len(pcm) <= MAX_PCM or len(pcm) % 2:
-            raise ValueError("invalid PCM")
+        audio = await synthesize_ima(app, text, data["model"], data["voice"])
         async with app.state.db_session_factory() as db:
             if not await lock_device_for_publication(db, data["device"], data["owner"]):
                 raise ValueError("device revoked")
@@ -360,7 +372,7 @@ async def generate(app, data, text):
                 raise ValueError("source changed")
             if read_manifest(app, data["playback_id"])["state"] != "running":
                 raise ValueError("lease no longer active")
-            pcm_path.write_bytes(pcm)
+            pcm_path.write_bytes(audio)
             data.update(state="ready", error=None)
             write_manifest(path, data)
             await db.commit()
@@ -427,19 +439,22 @@ async def play_source(app, db, device, job_id=None):
     }
     playback_id = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
     path = root(app) / (playback_id + ".json")
+    if path.exists():
+        # Earlier releases persisted a failed manifest before dispatch on 429.
+        # Keep that claim immutable and agree on one replacement across processes.
+        prior = read_manifest(app, playback_id)
+        if prior["state"] == "failed" and prior["error"] == "speech_rate_limited":
+            playback_id = hashlib.sha256(("admission:" + playback_id).encode()).hexdigest()
+            path = root(app) / (playback_id + ".json")
     data.update(
         playback_id=playback_id,
         state="queued",
         error=None,
         lease_until=time.time() + LEASE,
     )
-    # The exclusive claim survives crashes and is never retried automatically.
-    try:
-        with (root(app) / (playback_id + ".claim")).open(
-            "x", encoding="utf-8"
-        ) as handle:
-            json.dump(data, handle)
-    except FileExistsError:
+    # Publish a complete claim atomically before any provider can be called.
+    claim = path.with_suffix(".claim")
+    if not write_manifest(claim, data, exclusive=True):
         for _ in range(20):
             try:
                 return view(read_manifest(app, playback_id))
@@ -449,7 +464,6 @@ async def play_source(app, db, device, job_id=None):
             await asyncio.sleep(0.01)
         # An empty/partial exclusive claim can mean another process is still
         # initializing it. Never synthesize again or overwrite its publication.
-        claim = path.with_suffix(".claim")
         try:
             expired = time.time() - claim.stat().st_mtime >= LEASE
         except FileNotFoundError:
@@ -463,13 +477,15 @@ async def play_source(app, db, device, job_id=None):
                 if exc.status_code != 404:
                     raise
         return view(data)
-    write_manifest(path, data)
     try:
         await consume_limit(db, "speech:" + device.id, 10)
-    except Exception:
-        data.update(state="failed", error="speech_rate_limited")
-        write_manifest(path, data)
+    except (Exception, asyncio.CancelledError):
+        # Only the exclusive owner reaches this branch. No manifest or task
+        # exists yet, so a later explicit request can safely claim this work.
+        claim.unlink(missing_ok=True)
         raise
+    # Keep the claim after dispatch, even on timeout or provider failure.
+    write_manifest(path, data)
     task = asyncio.create_task(generate(app, data.copy(), text))
     app.state.inline_tasks.add(task)
     task.add_done_callback(app.state.inline_tasks.discard)

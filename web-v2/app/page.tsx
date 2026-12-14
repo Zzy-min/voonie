@@ -62,22 +62,20 @@ import {
   deleteEntry,
   ensureSession,
   listDiaries,
-  listEntries,
+  deleteStory,
   regenerateDiaryPanel,
   updateTextEntry,
   waitForJob,
-  type JobStatus,
   deleteMyData,
   exportMyData,
   friendlyGenerationError,
-  getPreferences,
   updatePreferences,
-  mediaUrl,
   getCurrentUser,
   logoutUser,
   newLocalId,
   type UserProfile,
 } from "@/lib/api";
+import { formatDateLabel, formatDateKey, formatDateKeyLabel, toStory, jobToStory, type StoryPage } from "@/lib/story";
 import { cancelJob } from "@/lib/api";
 import { deleteDiary } from "@/lib/api";
 
@@ -262,13 +260,22 @@ async function compressImageFileToDataUrl(file: File, maxDim = 1024, quality = 0
   });
 }
 
+function RecordingClock() {
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  useEffect(() => {
+    const start = Date.now();
+    const timer = window.setInterval(() => setRecordingSeconds(Math.floor((Date.now() - start) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return <span className="live-text">正在监听 {formatDuration(recordingSeconds)}</span>;
+}
+
 function DiaryCreator({
   text,
   setText,
   recording,
   requestingMicrophone,
-  recordingSeconds,
-  audioBars,
+  audioBarsRef,
   generating,
   generatingHint,
   error,
@@ -283,8 +290,7 @@ function DiaryCreator({
   setText: (value: string) => void;
   recording: boolean;
   requestingMicrophone: boolean;
-  recordingSeconds: number;
-  audioBars: number[];
+  audioBarsRef: React.RefObject<HTMLDivElement | null>;
   generating: boolean;
   generatingHint: string;
   error: string;
@@ -501,10 +507,10 @@ function DiaryCreator({
                   <div className="recording-controls" role="status" aria-live="polite">
                     <div className="listening-badge">
                       <span className="live-dot" />
-                      <span className="live-text">正在监听 {formatDuration(recordingSeconds)}</span>
-                      <div className="audio-wave-bars" aria-hidden="true">
-                        {audioBars.map((height, i) => (
-                          <span key={i} style={{ height: `${height}%` }} />
+                      <RecordingClock />
+                      <div ref={audioBarsRef} className="audio-wave-bars" aria-hidden="true">
+                        {[20, 35, 60, 35, 20].map((height, i) => (
+                          <span key={i} style={{ transform: `scaleY(${height / 100})` }} />
                         ))}
                       </div>
                     </div>
@@ -562,127 +568,6 @@ function DiaryCreator({
 function formatDuration(seconds: number) {
   const minutes = Math.floor(seconds / 60);
   return `${String(minutes).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
-}
-
-type StoryPage = {
-  jobId?: string;
-  entryId?: string;
-  title: string;
-  mood: string;
-  note: string;
-  dateLabel: string;
-  dateKey: string;
-  cover?: string | null;
-  rawTranscript?: string;
-  emotionCurve?: Array<{ label: string; intensity: number; evidence: string }>;
-  keyQuote?: string | null;
-  isTextOnly?: boolean;
-  pages: Array<{
-    text: string;
-    imageUrl?: string | null;
-    panelNo?: number;
-    sourceExcerpt?: string;
-    anchorText?: string;
-    emotionLabel?: string;
-    visualReason?: string;
-    pageType?: "visual" | "graphic_text" | "text_only" | "memory";
-  }>;
-};
-
-function formatDateLabel(value?: string) {
-  const date = value ? new Date(value) : new Date();
-  if (Number.isNaN(date.getTime())) return "刚刚";
-  return date.toLocaleDateString("zh-CN", { month: "long", day: "numeric" });
-}
-
-function formatDateKey(value?: string) {
-  const date = value ? new Date(value) : new Date();
-  if (Number.isNaN(date.getTime())) return "";
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function formatDateKeyLabel(value: string) {
-  const [, month, day] = value.split("-").map(Number);
-  return month && day ? `${month}月${day}日` : value;
-}
-
-function toStory(diary: {
-  title: string;
-  companion_note: string;
-  emotion: { emotion_label_zh: string; mood_score: number };
-  panels: Array<{
-    image_url?: string | null;
-    narration?: string | null;
-    speech_bubble?: { text?: string } | null;
-    source_excerpt?: string;
-    anchor_text?: string;
-    emotion_label?: string;
-    visual_reason?: string;
-  }>;
-  organized_diary?: string;
-  emotion_curve?: Array<{ label: string; intensity: number; evidence: string }>;
-  key_quote?: string | null;
-  composite_comic_url?: string | null;
-  entry_date?: string | null;
-  created_at: string;
-  job_id?: string;
-  entry_id?: string;
-  raw_transcript?: string;
-}): StoryPage {
-  const storyDate = diary.entry_date || diary.created_at;
-  const pages = diary.panels.map((panel, index) => {
-      const text = panel.source_excerpt || panel.anchor_text || panel.narration || panel.speech_bubble?.text || diary.companion_note;
-      const pageType: "visual" | "graphic_text" = text.length > 30 ? "graphic_text" : "visual";
-      return {
-        text,
-        imageUrl: mediaUrl(panel.image_url),
-        panelNo: index + 1,
-        sourceExcerpt: panel.source_excerpt,
-        anchorText: panel.anchor_text,
-        emotionLabel: panel.emotion_label,
-        visualReason: panel.visual_reason,
-        pageType,
-      };
-    });
-  return {
-    jobId: diary.job_id,
-    entryId: diary.entry_id,
-    title: diary.title,
-    mood: `${diary.emotion.emotion_label_zh} ${diary.emotion.mood_score * 10}%`,
-    note: diary.companion_note,
-    dateLabel: formatDateLabel(storyDate),
-    dateKey: formatDateKey(storyDate),
-    cover: mediaUrl(diary.panels[0]?.image_url ?? diary.composite_comic_url),
-    rawTranscript: diary.organized_diary || diary.raw_transcript,
-    emotionCurve: diary.emotion_curve,
-    keyQuote: diary.key_quote,
-    isTextOnly: false,
-    pages,
-  };
-}
-
-function jobToStory(job: JobStatus): StoryPage {
-  const result = job.result!;
-  return toStory({
-    job_id: job.job_id,
-    entry_id: result.entry_id,
-    title: result.title ?? "今天的日记",
-    companion_note: result.companion_note ?? "",
-    emotion: {
-      emotion_label_zh: result.emotion?.emotion_label_zh ?? "记录",
-      mood_score: result.emotion?.mood_score ?? 7,
-    },
-    panels: result.panels ?? [],
-    organized_diary: result.organized_diary,
-    emotion_curve: result.emotion_curve,
-    key_quote: result.key_quote,
-    composite_comic_url: result.composite_comic_url,
-    created_at: new Date().toISOString(),
-    raw_transcript: result.raw_transcript,
-  });
 }
 
 function StoryBook({
@@ -981,7 +866,7 @@ function StoryBook({
                       <figure key={item.key} className="techo-moment-card">
                         <div className="techo-moment-pin" aria-hidden="true" />
                         <div className="techo-moment-img-wrapper">
-                          <img src={item.imageUrl} alt={item.caption} />
+                          <img loading="lazy" decoding="async" src={item.imageUrl} alt={item.caption} />
                           {regeneratingPanel === item.index ? (
                             <div className="scene-regen-overlay">
                               <LoaderCircle size={24} className="animate-spin" />
@@ -1204,7 +1089,6 @@ export default function HomePage() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [recording, setRecording] = useState(false);
   const [requestingMicrophone, setRequestingMicrophone] = useState(false);
-  const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [message, setMessage] = useState("");
   const [chatSubmitting, setChatSubmitting] = useState(false);
   const chatSubmittingRef = useRef(false);
@@ -1256,7 +1140,7 @@ export default function HomePage() {
   const [quickQuote, setQuickQuote] = useState(settings.quote);
   const [quickQuoteNote, setQuickQuoteNote] = useState(settings.quoteNote);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
-  const [audioBars, setAudioBars] = useState<number[]>([20, 35, 60, 35, 20]);
+  const audioBarsRef = useRef<HTMLDivElement>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const animFrameRef = useRef<number | null>(null);
@@ -1277,14 +1161,25 @@ export default function HomePage() {
     window.scrollTo({ top: 0, behavior: "auto" });
   }, [screen]);
 
+  const loadGenerationRef = useRef(0);
+  const clearAccountView = useCallback(() => {
+    loadGenerationRef.current += 1;
+    setRecords([]);
+    setCurrentStory(null);
+    setLoadError("");
+    setRecordsLoading(true);
+  }, []);
+
   /* The initial data load intentionally owns the state synchronization lifecycle. */
   /* eslint-disable react-hooks/preserve-manual-memoization, react-hooks/set-state-in-effect */
   const loadData = useCallback(async () => {
+    const generation = ++loadGenerationRef.current;
     try {
-      await ensureSession();
-      const me = await getCurrentUser();
+      const me = (await ensureSession()) ?? await getCurrentUser();
+      if (generation !== loadGenerationRef.current) return;
       if (me) {
         setCurrentUser(me);
+        setMemoryOptIn(me.memory_opt_in);
         if (me.nickname) {
           setSettings((s) => ({ ...s, nickname: me.nickname, quote: me.quote || s.quote, quoteNote: me.quote_note || s.quoteNote }));
           setDraft((s) => ({ ...s, nickname: me.nickname, quote: me.quote || s.quote, quoteNote: me.quote_note || s.quoteNote }));
@@ -1292,70 +1187,17 @@ export default function HomePage() {
         }
       }
 
-      const [diariesRes, entriesRes] = await Promise.allSettled([
-        listDiaries(),
-        listEntries(),
-      ]);
-      const diaries = diariesRes.status === "fulfilled" ? diariesRes.value : [];
-      const entries = entriesRes.status === "fulfilled" ? entriesRes.value.items : [];
-
-      const mergedList: StoryPage[] = [];
-      const usedEntryIds = new Set<string>();
-
-      // First, map all completed storybook diaries
-      for (const diary of diaries) {
-        const story = toStory(diary);
-        if (diary.entry_id) usedEntryIds.add(diary.entry_id);
-        mergedList.push(story);
-      }
-
-      // Second, add pure text diary entries that do not have a storybook yet
-      for (const entry of entries) {
-        if (!usedEntryIds.has(entry.id) && entry.redacted_text?.trim()) {
-          const storyDate = entry.entry_date || entry.created_at;
-          mergedList.push({
-            entryId: entry.id,
-            title: "文字日记 · " + formatDateLabel(storyDate),
-            mood: entry.emotion?.label || "记录",
-            note: "写于 " + formatDateLabel(storyDate),
-            dateLabel: formatDateLabel(storyDate),
-            dateKey: formatDateKey(storyDate),
-            rawTranscript: entry.redacted_text,
-            isTextOnly: true,
-            pages: [
-              {
-                text: entry.redacted_text,
-                pageType: "text_only",
-              },
-            ],
-          });
-        }
-      }
-
-      setRecords(mergedList);
+      const diaries = await listDiaries();
+      if (generation !== loadGenerationRef.current) return;
+      setRecords(diaries.map(toStory));
       setLoadError("");
     } catch {
+      if (generation !== loadGenerationRef.current) return;
       setLoadError("无法连接日记服务，请确认后端已启动后再刷新。");
     } finally {
-      setRecordsLoading(false);
-    }
-    try {
-      const prefs = await getPreferences();
-      setSettings((current) => ({
-        ...current,
-        nickname: prefs.nickname || current.nickname,
-        quote: prefs.quote || current.quote,
-        quoteNote: prefs.quote_note || current.quoteNote,
-      }));
-      setDraft((current) => ({
-        ...current,
-        nickname: prefs.nickname || current.nickname,
-        quote: prefs.quote || current.quote,
-        quoteNote: prefs.quote_note || current.quoteNote,
-      }));
-      setMemoryOptIn(prefs.memory_opt_in);
-    } catch {
-      setProfileHint("个人偏好暂时无法同步。");
+      if (generation === loadGenerationRef.current) {
+        setRecordsLoading(false);
+      }
     }
   }, []);
 
@@ -1375,7 +1217,6 @@ export default function HomePage() {
       audioContextRef.current = null;
     }
     analyserRef.current = null;
-    setAudioBars([20, 35, 60, 35, 20]);
     if (discard) speechRecognitionRef.current?.abort();
     else speechRecognitionRef.current?.stop();
     speechRecognitionRef.current = null;
@@ -1389,7 +1230,6 @@ export default function HomePage() {
     mediaStreamRef.current = null;
     recorderRef.current = null;
     setRecording(false);
-    setRecordingSeconds(0);
     if (discard) {
       setDiaryText(speechBaseTextRef.current);
       speechFinalTextRef.current = "";
@@ -1438,12 +1278,6 @@ export default function HomePage() {
       mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
     };
   }, []);
-
-  useEffect(() => {
-    if (!recording) return;
-    const timer = window.setInterval(() => setRecordingSeconds((value) => value + 1), 1000);
-    return () => window.clearInterval(timer);
-  }, [recording]);
 
   const openEditor = () => {
     setDraft(settings);
@@ -1842,8 +1676,7 @@ export default function HomePage() {
     if (!jobId && !entryId) return;
     if (!window.confirm("确定删除这篇日记记录吗？删除后将从云端永久移除。")) return;
     try {
-      if (jobId) await deleteDiary(jobId);
-      if (entryId) await deleteEntry(entryId);
+      await deleteStory(jobId, entryId);
       const next = records.filter(
         (row) =>
           (!jobId || row.jobId !== jobId) && (!entryId || row.entryId !== entryId),
@@ -2002,13 +1835,11 @@ export default function HomePage() {
         audioContextRef.current = null;
       }
       analyserRef.current = null;
-      setAudioBars([20, 35, 60, 35, 20]);
       speechRecognitionRef.current?.stop();
       speechRecognitionRef.current = null;
       discardRecordingRef.current = false;
       recorderRef.current.stop();
       setRecording(false);
-      setRecordingSeconds(0);
       return;
     }
     if (requestingMicrophoneRef.current) return;
@@ -2061,7 +1892,12 @@ export default function HomePage() {
             const b2 = Math.max(32, Math.min(100, Math.round((dataArray[5] || 0) / 1.8)));
             const b3 = Math.max(24, Math.min(100, Math.round((dataArray[7] || 0) / 2.1)));
             const b4 = Math.max(18, Math.min(95, Math.round((dataArray[9] || 0) / 2.4)));
-            setAudioBars([b0, b1, b2, b3, b4]);
+            const bars = audioBarsRef.current?.children;
+            if (bars) {
+              [b0, b1, b2, b3, b4].forEach((height, i) => {
+                (bars[i] as HTMLElement).style.transform = `scaleY(${Math.max(22, height) / 100})`;
+              });
+            }
             animFrameRef.current = requestAnimationFrame(updateMeter);
           };
           animFrameRef.current = requestAnimationFrame(updateMeter);
@@ -2111,12 +1947,10 @@ export default function HomePage() {
             audioContextRef.current = null;
           }
           analyserRef.current = null;
-          setAudioBars([20, 35, 60, 35, 20]);
           speechRecognitionRef.current?.abort();
           speechRecognitionRef.current = null;
           if (recorder.state === "recording") recorder.stop();
           setRecording(false);
-          setRecordingSeconds(0);
           setCreateError("麦克风监听已中断，录音没有上传。请检查系统麦克风后重试。");
         };
       }
@@ -2139,7 +1973,6 @@ export default function HomePage() {
           audioContextRef.current = null;
         }
         analyserRef.current = null;
-        setAudioBars([20, 35, 60, 35, 20]);
 
         if (
           requestVersion !== microphoneRequestRef.current ||
@@ -2269,7 +2102,6 @@ export default function HomePage() {
         }
       }
       setRecording(true);
-      setRecordingSeconds(0);
       setCreateError("");
     } catch {
       if (pendingRecorder?.state === "recording") pendingRecorder.stop();
@@ -2283,7 +2115,6 @@ export default function HomePage() {
         audioContextRef.current = null;
       }
       analyserRef.current = null;
-      setAudioBars([20, 35, 60, 35, 20]);
 
       if (requestVersion === microphoneRequestRef.current) {
         discardRecordingRef.current = true;
@@ -2293,7 +2124,6 @@ export default function HomePage() {
         if (mediaStreamRef.current === pendingStream) mediaStreamRef.current = null;
         if (recorderRef.current === pendingRecorder) recorderRef.current = null;
         setRecording(false);
-        setRecordingSeconds(0);
         setCreateError("无法使用麦克风，请检查浏览器权限设置。");
       }
     } finally {
@@ -2593,7 +2423,7 @@ export default function HomePage() {
                     >
                       <div className={`memory-art ${item.isTextOnly ? "text-entry-art" : "meadow"}`}>
                         {item.cover ? (
-                          <img src={item.cover} alt="" />
+                          <img loading="lazy" decoding="async" src={item.cover} alt="" />
                         ) : item.isTextOnly ? (
                           <div className="techo-stamp-badge">
                             <FileText size={26} />
@@ -2835,7 +2665,7 @@ export default function HomePage() {
                   >
                     <div className={`memory-feed-thumb ${item.isTextOnly ? "text-entry-art" : ""}`}>
                       {item.cover ? (
-                        <img src={item.cover} alt="" />
+                        <img loading="lazy" decoding="async" src={item.cover} alt="" />
                       ) : item.isTextOnly ? (
                         <FileText size={24} />
                       ) : (
@@ -2870,8 +2700,7 @@ export default function HomePage() {
           setText={setDiaryText}
           recording={recording}
           requestingMicrophone={requestingMicrophone}
-          recordingSeconds={recordingSeconds}
-          audioBars={audioBars}
+          audioBarsRef={audioBarsRef}
           generating={generating}
           generatingHint={generatingHint}
           error={createError}
@@ -2966,7 +2795,7 @@ export default function HomePage() {
                 >
                   <div className={`memory-art ${item.isTextOnly ? "text-entry-art" : "meadow"}`}>
                     {item.cover ? (
-                      <img src={item.cover} alt="" />
+                      <img loading="lazy" decoding="async" src={item.cover} alt="" />
                     ) : item.isTextOnly ? (
                       <div className="techo-stamp-badge">
                         <FileText size={26} />
@@ -3141,7 +2970,7 @@ export default function HomePage() {
                 >
                   <div className={`memory-art ${item.isTextOnly ? "text-entry-art" : "meadow"}`}>
                     {item.cover ? (
-                      <img src={item.cover} alt="" />
+                      <img loading="lazy" decoding="async" src={item.cover} alt="" />
                     ) : item.isTextOnly ? (
                       <div className="techo-stamp-badge">
                         <FileText size={26} />
@@ -3312,6 +3141,7 @@ export default function HomePage() {
                         onClick={async () => {
                           await logoutUser();
                           setCurrentUser(null);
+                          clearAccountView();
                           setProfileHint("已退出登录。");
                           void loadData();
                         }}
@@ -3702,6 +3532,7 @@ export default function HomePage() {
         initialMode={authModalMode}
         onSuccess={(user) => {
           setCurrentUser(user);
+          clearAccountView();
           if (user.nickname) {
             setSettings((s) => ({ ...s, nickname: user.nickname }));
           }

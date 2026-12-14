@@ -139,6 +139,8 @@ class DiaryEntry(TimestampMixin, Base):
     timezone: Mapped[str] = mapped_column(String(64), default="UTC", nullable=False)
     input_type: Mapped[str] = mapped_column(String(16), nullable=False)
     redacted_text: Mapped[str] = mapped_column(Text, nullable=False)
+    title: Mapped[str | None] = mapped_column(String(80))
+    edit_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     audio_key: Mapped[str | None] = mapped_column(String(512))
     audio_delete_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     emotion_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)

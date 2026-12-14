@@ -2,8 +2,9 @@
 import type { DiaryItem, DiaryPanel, RawComicDiary } from "./apiTypes";
 
 export function formatDateLabel(iso?: string): string {
-  if (!iso) return "";
+  if (typeof iso !== "string" || !iso) return "";
   const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return "";
   const days = ["日", "一", "二", "三", "四", "五", "六"];
   return `${d.getMonth() + 1}月${d.getDate()}日 · 星期${days[d.getDay()]}`;
 }
@@ -47,10 +48,10 @@ export function mapDiary(raw: RawComicDiary): DiaryItem {
     title: raw.title || "未命名手帐",
     summary: emotion.analysis || moodLabel,
     mood: moodLabel,
-    mood_score: typeof emotion.mood_score === "number" ? emotion.mood_score : undefined,
+    mood_score: Number.isFinite(emotion.mood_score) ? emotion.mood_score : undefined,
     secondary_mood: emotion.secondary_emotion || undefined,
-    emotion_intensity: typeof emotion.emotion_intensity === "number" ? emotion.emotion_intensity : undefined,
-    emotion_confidence: typeof emotion.confidence === "number" ? emotion.confidence : undefined,
+    emotion_intensity: Number.isFinite(emotion.emotion_intensity) ? emotion.emotion_intensity : undefined,
+    emotion_confidence: Number.isFinite(emotion.confidence) ? emotion.confidence : undefined,
     companion_note: raw.companion_note || undefined,
     // 编辑、分享和广场都只使用日记正文，不混入 Vonnie 回答或情绪分析。
     full_content: organized,
@@ -58,11 +59,11 @@ export function mapDiary(raw: RawComicDiary): DiaryItem {
     date_label: formatDateLabel(raw.created_at),
     panels,
     is_public: false, // 后端暂无公开字段时坚持默认私密，避免客户端误判为公开
-    edit_version: typeof raw.edit_version === "number" ? raw.edit_version : 0,
+    edit_version: Number.isFinite(raw.edit_version) ? raw.edit_version : 0,
     entry_date: raw.entry_date || undefined,
     timezone: raw.timezone || undefined,
     updated_at: raw.updated_at || undefined,
-    reference_images: (raw.reference_images || []).map((item) => ({
+    reference_images: (Array.isArray(raw.reference_images) ? raw.reference_images : []).filter(Boolean).map((item) => ({
       id: item.id,
       image_url: item.image_url,
       reference_type: item.reference_type,

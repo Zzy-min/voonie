@@ -3,6 +3,8 @@ import { petSession } from "../../utils/petSession";
 import { normalizeChatInput, submittedChatText } from "../../utils/chatInput";
 import { scrollChatToLatest, cancelChatScroll } from "../../utils/chatScroll";
 
+const subscriptions = new WeakMap<object, () => void>();
+
 Component({
   properties: {
     visible: {
@@ -21,8 +23,14 @@ Component({
   },
 
   lifetimes: {
-    attached() { this.unsubscribeChat = petSession.subscribe((state: any) => this.setData({ ...state }, () => this.scrollToLatest())); },
-    detached() { cancelChatScroll(this); this.unsubscribeChat?.(); },
+    attached() {
+      subscriptions.set(this, petSession.subscribe((state: any) => this.setData({ ...state }, () => this.scrollToLatest())));
+    },
+    detached() {
+      cancelChatScroll(this);
+      subscriptions.get(this)?.();
+      subscriptions.delete(this);
+    },
   },
   observers: { visible(value: boolean) { if (value) { petSession.sync(); this.scrollToLatest(); } } },
   pageLifetimes: { show() { petSession.sync(); } },

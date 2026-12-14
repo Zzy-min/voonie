@@ -59,7 +59,9 @@ def test_diary_history_handles_one_hundred_records_without_n_plus_one_queries():
                             user_id=user_id, job_id=job_id, entry_id=entry_id, title=f"第 {index + 1} 篇",
                             emotion_label="平静", mood_score=6, companion_note="已记录",
                         )
-                        db.add_all([entry, job, artifact])
+                        db.add_all([entry, job])
+                        await db.flush()
+                        db.add(artifact)
                     await db.commit()
 
             asyncio.run(seed())
@@ -95,6 +97,20 @@ def test_diary_history_handles_one_hundred_records_without_n_plus_one_queries():
             assert {item["job_id"] for item in second_page.json()}.isdisjoint(
                 {item["job_id"] for item in response.json()[:10]}
             )
+
+            async def add_quick_note():
+                async with app.state.db_session_factory() as db:
+                    note = DiaryEntry(
+                        user_id=user_id, local_id="mixed", entry_date=datetime(2026, 4, 9, 12, tzinfo=timezone.utc),
+                        input_type="text", redacted_text="夹在两篇绘本之间",
+                    )
+                    db.add(note)
+                    await db.commit()
+                    return f"note-{note.id}"
+
+            note_id = asyncio.run(add_quick_note())
+            mixed = client.get("/api/v1/diaries?offset=1&limit=2", headers=headers).json()
+            assert [item["job_id"] for item in mixed] == [note_id, response.json()[1]["job_id"]]
 
             ranged = client.get(
                 "/api/v1/diaries",

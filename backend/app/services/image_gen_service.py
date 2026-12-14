@@ -131,7 +131,7 @@ class ImageGenService:
         logging.getLogger("uvicorn.error").info("diary_image_fit_ms=%d", int((time.perf_counter() - fit_started) * 1000))
         # Generated output is subject to the image provider's own safeguards.
         # User-supplied images are handled separately at their upload endpoints.
-        path = await asyncio.to_thread(self.storage.save_bytes, image_bytes, ".png")
+        path = await asyncio.to_thread(self.storage.save_bytes, image_bytes, suffix=".png")
         return path, full_prompt
 
     @staticmethod

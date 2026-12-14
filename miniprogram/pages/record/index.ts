@@ -20,7 +20,7 @@ import {
 } from "../../utils/api";
 import { getNavInfo } from "../../utils/nav";
 import { ensurePrivacyAuthorized } from "../../utils/privacy";
-import { readDiaryDraft, removeDiaryDraft, writeDiaryDraft } from "../../utils/draftStorage";
+import { writeTextDraft, readDiaryDraft, removeDiaryDraft, writeDiaryDraft } from "../../utils/draftStorage";
 import { paragraphizeTranscript } from "../../utils/transcriptLayout";
 import { createPool } from "../../utils/asyncPool";
 import { normalizeReferences, paragraphAnchor } from "../../utils/referenceDraft";
@@ -86,7 +86,7 @@ Page({
   draftOwnerKey: "",
 
   agentDraftQuery: null as any,
-  onLoad(query: Record<string, string> = {}) {
+  onLoad(query: Record<string, string | undefined> = {}) {
     this.agentDraftQuery = parseHandoff({path: "/pages/record/index", query});
     enableHomeShareMenu();
     this.pageActive = true;
@@ -105,6 +105,11 @@ Page({
   },
 
   onHide() {
+    this.flushTextDraft();
+    if (this.data.isStarting) {
+      recorderInstance.stop();
+      this.setData({ isStarting: false });
+    }
     if (this.data.isRecording && !this.data.isPaused) {
       recorderInstance.pause();
     }
@@ -172,6 +177,7 @@ Page({
   },
 
   onUnload() {
+    this.flushTextDraft();
     this.pageActive = false;
     this.polishRequestId++;
     this.stopWave();
@@ -190,7 +196,6 @@ Page({
           return;
         }
         this.setData({ isRecording: true, isPaused: false, isStarting: false });
-        this.startTimerDisplay();
         this.startWave();
       },
       onPause: () => {
@@ -280,6 +285,7 @@ Page({
   },
 
   async startRecording() {
+    this.flushTextDraft();
     if (!this.pageActive || this.data.isRecording || this.data.isStarting) return;
     this.polishRequestId++;
     this.setData({ polishStatus: "idle", proposedText: "", polishChanges: [], polishMessage: "" });
@@ -324,10 +330,14 @@ Page({
         const next = patterns[Math.floor(Date.now() / 480) % patterns.length];
         this.setData({ waveAmps: next });
       }
-    }, 160);
+    }, 480);
+    this.startTimerDisplay();
   },
 
+  displayTimer: 0 as any,
   stopWave() {
+    clearInterval(this.displayTimer);
+    this.displayTimer = 0;
     if (this.waveTimer) {
       clearInterval(this.waveTimer);
       this.waveTimer = 0;
@@ -336,9 +346,9 @@ Page({
   },
 
   startTimerDisplay() {
-    const timer = setInterval(() => {
+    this.displayTimer = setInterval(() => {
       if (!this.pageActive || !this.data.isRecording) {
-        clearInterval(timer);
+        this.stopWave();
         return;
       }
       this.setData({
@@ -356,18 +366,26 @@ Page({
   },
 
   onDraftTextInput(e: WechatMiniprogram.Input) {
-    if (this.draftOwnerKey && this.draftOwnerKey !== diaryDraftKey()) { this.restoreAudioDraft(); return; }
     this.editRevision++;
     const draftText = e.detail.value;
     this.setData({ draftText, proposedText: "", polishChanges: [] });
-    const key = diaryDraftKey();
-    const current = readDiaryDraft(key);
-    const saved = writeDiaryDraft(key, Object.assign({}, current, {
-      text: draftText,
-      polishProposal: null,
-      status: "text-draft",
-      updatedAt: Date.now(),
-    }));
+    if (!this.draftOwnerKey) this.draftOwnerKey = diaryDraftKey();
+    if (this.draftTimer !== null) clearTimeout(this.draftTimer);
+    this.draftTimer = setTimeout(() => this.flushTextDraft(true), 500);
+  },
+
+  draftTimer: null as ReturnType<typeof setTimeout> | null,
+  flushTextDraft(background = false) {
+    if (this.draftTimer === null) return;
+    clearTimeout(this.draftTimer);
+    this.draftTimer = null;
+    const key = this.draftOwnerKey;
+    if (key !== diaryDraftKey()) return;
+    const draft = {
+      ...readDiaryDraft(key), text: this.data.draftText,
+      polishProposal: null, status: "text-draft", updatedAt: Date.now(),
+    };
+    const saved = background ? writeTextDraft(key, draft, () => key === diaryDraftKey()) : writeDiaryDraft(key, draft);
     if (!saved && !this.data.draftStorageFailed) {
       this.setData({ draftStorageFailed: true });
       wx.showToast({ title: "草稿保存失败，请勿退出并检查存储空间", icon: "none" });
@@ -377,8 +395,10 @@ Page({
   },
 
   async onPolishTranscript(duringUpload = false) {
+    this.flushTextDraft();
     if (this.data.polishStatus === "running" || this.data.isRecording || (this.data.isUploading && !duringUpload) || this.data.textSubmitting) return;
     const key = diaryDraftKey(), source = this.data.draftText;
+    if (this.draftOwnerKey && this.draftOwnerKey !== key) { this.restoreAudioDraft(); return; }
     const draft = readDiaryDraft(key), entryId = draft.entryId || this.data.transcribedEntryId;
     if (!source.trim() || !entryId) return;
     const requestId = ++this.polishRequestId, revision = this.editRevision;
@@ -439,6 +459,8 @@ Page({
   },
 
   async onSaveQuickNote() {
+    if (this.draftOwnerKey && this.draftOwnerKey !== diaryDraftKey()) { this.restoreAudioDraft(); return; }
+    this.flushTextDraft();
     if (this.data.quickSaving || this.data.textSubmitting || this.data.isUploading || this.data.isRecording) return;
     const text = (this.data.draftText || "").trim();
     if (text.length < 2) {
@@ -489,6 +511,7 @@ Page({
   },
 
   async onSubmitText() {
+    this.flushTextDraft();
     if (this.draftOwnerKey && this.draftOwnerKey !== diaryDraftKey()) { this.restoreAudioDraft(); return; }
     if (this.data.textSubmitting || this.data.isUploading || this.data.choosingReference) return;
     const text = (this.data.draftText || "").trim();
@@ -629,6 +652,11 @@ Page({
   },
 
   onVoiceTouchEnd() {
+    if (this.data.isStarting) {
+      recorderInstance.stop();
+      this.setData({ isStarting: false });
+      return;
+    }
     if (!this.data.isRecording) return;
     if (recorderInstance.getDuration() < 1) {
       this.discardNextStop = true;
@@ -658,6 +686,7 @@ Page({
             if (this.data.isRecording || this.data.isStarting) {
               this.discardNextStop = true;
               recorderInstance.stop();
+              if (this.data.isStarting) this.setData({ isStarting: false });
             } else {
               this.startRecording();
             }
@@ -687,6 +716,7 @@ Page({
   },
 
   async handleRecordFinished(filePath: string, localId: string) {
+    this.flushTextDraft();
     if (this.data.isUploading) return;
     // The upload endpoint authenticates this request; its 401 handler refreshes
     // expired credentials. Do not serialize two profile reads before uploading.
@@ -783,6 +813,7 @@ Page({
   },
 
   restoreAudioDraft() {
+    this.flushTextDraft();
     const ownerKey = diaryDraftKey();
     if (this.draftOwnerKey !== ownerKey) {
       const previousOwner = this.draftOwnerKey;
@@ -918,7 +949,7 @@ Page({
       count, mediaType: ["image"], sourceType: ["album", "camera"], sizeType: ["compressed"],
       success: async (res) => {
         try {
-          const prepared = [];
+          const prepared: typeof this.data.references = [];
           for (const file of res.tempFiles.slice(0, count)) {
             const refKey = ensureIdempotencyKey();
             const path = await this.persistReference(file.tempFilePath, refKey);

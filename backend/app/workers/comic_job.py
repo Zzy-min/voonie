@@ -9,7 +9,8 @@ from typing import Any
 from arq import cron
 from arq.connections import RedisSettings
 from sqlalchemy import update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from voonie.backend.app.db.engine import database_engine
 
 from voonie.backend.app.core.config import Settings
 from voonie.backend.app.db.models import DiaryArtifact, DiaryEntry, Job, Panel
@@ -24,7 +25,7 @@ from voonie.backend.app.services.visual_subject import resolve_visual_character
 from voonie.backend.app.services.content_review import ContentReview
 from voonie.backend.app.services.panel_rendering import PanelRenderingStopped, render_diary_panels
 from voonie.backend.app.services.identity_reference import retained_identity_reference
-from voonie.backend.app.services.wechat_subscribe import send_diary_ready_notification
+from voonie.backend.app.services.wechat_subscribe import deliver_job_notification
 from voonie.backend.app.workers.cleanup import cleanup_cron
 from voonie.backend.app.providers.embeddings import get_embedding_provider
 
@@ -297,36 +298,28 @@ async def execute_comic_job(context: dict[str, Any], job_id: str) -> None:
                 session.add(memory_item)
                 await session.flush()
                 memory_item_id = memory_item.id
-            subscribe_payload: dict[str, Any] | None = None
-            sub_cfg = dict((job.request_json or {}).get("subscribe_notification") or {})
-            if (
-                owner is not None
-                and owner.wechat_openid
-                and sub_cfg.get("template_id")
-                and not sub_cfg.get("sent")
-            ):
-                sub_cfg["sent"] = True
-                job.request_json = {**(job.request_json or {}), "subscribe_notification": sub_cfg}
-                subscribe_payload = {
-                    "openid": owner.wechat_openid,
-                    "template_id": str(sub_cfg["template_id"]),
-                    "miniprogram_state": str(sub_cfg.get("miniprogram_state") or "formal"),
-                    "title": storyboard.title,
-                    "finished_at": job.finished_at,
-                }
+            sub_cfg = (job.request_json or {}).get("subscribe_notification") or {}
+            openid = owner.wechat_openid if owner else None
             await session.commit()
-        if subscribe_payload and context.get("settings") is not None:
+        if openid and sub_cfg.get("template_id") and not sub_cfg.get("sent") and context.get("settings"):
+            async def deliver():
+                async with context.get("subscribe_session_factory", session_factory)() as db:
+                    await deliver_job_notification(
+                        db,
+                        context["settings"],
+                        job_id=job_id,
+                        openid=openid,
+                        miniprogram_state=sub_cfg.get("miniprogram_state") or "formal",
+                        client=context.get("wechat_subscribe_client"),
+                    )
+
             try:
-                await send_diary_ready_notification(
-                    context["settings"],
-                    openid=subscribe_payload["openid"],
-                    job_id=job_id,
-                    title=subscribe_payload["title"],
-                    finished_at=subscribe_payload["finished_at"],
-                    template_id=subscribe_payload["template_id"],
-                    miniprogram_state=subscribe_payload["miniprogram_state"],
-                    client=context.get("wechat_subscribe_client"),
-                )
+                # Reuse the HTTP pool only on its owning event loop.
+                if "subscribe_loop" in context:
+                    future = asyncio.run_coroutine_threadsafe(deliver(), context["subscribe_loop"])
+                    await asyncio.wrap_future(future)
+                else:
+                    await deliver()
             except Exception:
                 logging.getLogger("voonie.jobs").warning(
                     "WeChat subscribe notification dispatch failed for job_id=%s", job_id, exc_info=True
@@ -372,11 +365,15 @@ async def run_inline_comic_job(context: dict[str, Any], job_id: str) -> None:
                 return
 
             # Keep synchronous image processing off the HTTP event loop.
+            subscribe_loop = asyncio.get_running_loop()
+
             def run_in_thread() -> None:
                 async def run() -> None:
-                    engine = create_async_engine(settings.DATABASE_URL)
+                    engine = database_engine(settings.DATABASE_URL)
                     isolated_context = {
                         **context,
+                        "subscribe_loop": subscribe_loop,
+                        "subscribe_session_factory": context["session_factory"],
                         "session_factory": async_sessionmaker(engine, expire_on_commit=False),
                     }
                     try:
@@ -411,10 +408,10 @@ async def generate_panel_retry_job(ctx: dict[str, Any], job_id: str) -> None:
 
 async def worker_startup(ctx: dict[str, Any]) -> None:
     settings = Settings()
-    engine = create_async_engine(settings.DATABASE_URL)
+    engine = database_engine(settings.DATABASE_URL)
     ctx["settings"] = settings
     ctx["engine"] = engine
-    ctx["engine"] = engine
+    ctx["wechat_subscribe_client"] = httpx.AsyncClient()
     ctx["session_factory"] = async_sessionmaker(engine, expire_on_commit=False)
     ctx["storage"] = StorageService(settings)
     ctx["storyboard_agent"] = StoryboardAgent(app_settings=settings)
@@ -424,6 +421,7 @@ async def worker_startup(ctx: dict[str, Any]) -> None:
 
 
 async def worker_shutdown(ctx: dict[str, Any]) -> None:
+    await ctx["wechat_subscribe_client"].aclose()
     await ctx["engine"].dispose()
 
 

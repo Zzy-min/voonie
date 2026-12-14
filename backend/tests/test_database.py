@@ -11,7 +11,7 @@ from voonie.backend.app.db.models import Job, User
 
 
 EXPECTED_TABLES = {
-    "alembic_version",
+    "alembic_version", "hardware_devices", "hardware_recordings", "hardware_limits", "guest_device_quotas",
     "characters",
     "character_references",
     "diary_entries",
@@ -69,14 +69,9 @@ def test_initial_migration_creates_schema_and_persists_user_job():
 
     asyncio.run(exercise_database())
 
-    command.downgrade(config, "base")
-    engine = create_async_engine(async_url)
-
-    async def assert_downgraded():
-        async with engine.connect() as connection:
-            tables = await connection.run_sync(lambda sync_connection: set(inspect(sync_connection).get_table_names()))
-        assert not (EXPECTED_TABLES - {"alembic_version"}) & tables
-        await engine.dispose()
-
-    asyncio.run(assert_downgraded())
+    # 0017/0018 explicitly protect device ownership and quota data against destructive downgrades.
+    import pytest
+    with pytest.raises(RuntimeError, match="Retain guest quota"):
+        command.downgrade(config, "20261019_0017")
+    command.upgrade(config, "head")
     database_path.unlink()

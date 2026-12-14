@@ -5,8 +5,15 @@ export interface NavInfo {
   navRightPadding: number;
 }
 
+let cached: NavInfo | undefined;
+let listening = false;
 export function getNavInfo(): NavInfo {
   try {
+    if (cached) return cached;
+    if (!listening && typeof wx.onWindowResize === "function") {
+      wx.onWindowResize(() => { cached = undefined; });
+      listening = true;
+    }
     const sys = wx.getSystemInfoSync();
     const statusBarHeight = sys.statusBarHeight || 20;
     let navBarHeight = 44;
@@ -25,7 +32,7 @@ export function getNavInfo(): NavInfo {
       }
     }
 
-    return {
+    return cached = {
       statusBarHeight,
       navBarHeight,
       navRightPadding,

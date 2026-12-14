@@ -1,9 +1,11 @@
-from datetime import date, datetime, timezone
+import asyncio
+from datetime import date, datetime, timedelta, timezone
 from fastapi.testclient import TestClient
 
 from voonie.backend.app.core.config import Settings
+from voonie.backend.app.db.models import DiaryEntry, User
 from voonie.backend.app.main import create_app
-from voonie.backend.app.services.weekly_letter_service import compute_companion_growth
+from voonie.backend.app.services.weekly_letter_service import build_weekly_letter, compute_companion_growth
 
 
 def test_companion_growth_stages_and_streaks():
@@ -63,3 +65,40 @@ def test_weekly_letter_and_growth_endpoints_isolated_per_user(tmp_path):
         assert g1.status_code == 200
         assert g1.json()["total_diaries"] >= 1
         assert "暖茶杯" in g1.json()["unlocked_items"]
+
+def test_growth_uses_nearest_milestone_and_ignores_future_streaks():
+    today = date(2026, 12, 13)
+    dates = [today + timedelta(days=i) for i in (-1, 0, 1, 2, 30)]
+    for total in range(101):
+        growth = compute_companion_growth(dates, [], total, today=today)
+        assert growth["streak_days"] == 2
+        expected = next((x for x in (1, 3, 7, 15, 30) if x > total), total + 7)
+        assert growth["next_milestone"] == expected
+
+
+def test_weekly_letter_counts_long_history_and_shanghai_boundaries(tmp_path):
+    app = create_app(Settings(
+        TESTING=True, ARQ_INLINE=True,
+        DATABASE_URL=f"sqlite+aiosqlite:///{(tmp_path / 'history.db').as_posix()}",
+        TEMP_MEDIA_DIR=tmp_path / "media",
+    ))
+
+    async def run():
+        async with app.state.db_session_factory() as db:
+            user = User(device_id="history")
+            db.add(user)
+            await db.flush()
+            midnight = datetime(2026, 12, 12, 16, tzinfo=timezone.utc)
+            for i in range(205):
+                db.add(DiaryEntry(
+                    user_id=user.id, local_id=str(i), input_type="text", redacted_text="历史记录",
+                    entry_date=midnight - timedelta(days=i),
+                ))
+            await db.commit()
+            return await build_weekly_letter(db, user.id, now=midnight, days=7)
+
+    with TestClient(app):
+        letter = asyncio.run(run())
+        assert letter["entry_count"] == 7
+        assert letter["companion_growth"]["total_diaries"] == 205
+        assert letter["companion_growth"]["streak_days"] == 205

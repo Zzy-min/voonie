@@ -73,10 +73,8 @@ Page({
               finalizing: 4,
             };
             const step = map[status.stage] || ((status.status === "running" || status.status === "queued") ? 2 : 3);
-            this.setData({
-              step,
-              percent: Math.round((status.progress || 0) * 100),
-            });
+            const percent = Math.round((status.progress || 0) * 100);
+            if (step !== this.data.step || percent !== this.data.percent) this.setData({ step, percent });
           }
         },
         // 页面销毁或本轮已被其它轮取代（代数不匹配）时终止轮询，避免双轮询后台重复请求

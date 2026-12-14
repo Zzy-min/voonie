@@ -1,4 +1,8 @@
 // utils/apiJwt.ts - JWT Payload 安全解码（支持 URL-safe Base64 补齐与 UTF-8）
+// Optional host APIs. Keep DOM and Node globals out of the WeChat build.
+declare const TextDecoder: undefined | (new (label: string) => { decode(bytes: Uint8Array): string });
+declare const Buffer: undefined | { from(value: string, encoding: "base64"): Uint8Array };
+
 function normalizeBase64(segment: string): string {
   const normalized = segment.replace(/-/g, "+").replace(/_/g, "/");
   const remainder = normalized.length % 4;

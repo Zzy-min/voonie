@@ -973,270 +973,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
 }
 
 /* ===================================================
-   DESKTOP PET / MOVABLE COMPANION (WHALE-GIRL STYLE)
-   =================================================== */
-.desktop-pet-container {
-  position: fixed;
-  width: 125px;
-  height: 115px;
-  z-index: 40;
-  cursor: pointer;
-  user-select: none;
-  touch-action: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-  transition: transform 0.2s ease;
-}
-
-.desktop-pet-container.wandering {
-  transition: left 2.2s cubic-bezier(0.25, 1, 0.5, 1), top 2.2s cubic-bezier(0.25, 1, 0.5, 1);
-}
-
-.desktop-pet-container.dragging {
-  cursor: grabbing;
-  z-index: 55;
-  transition: none !important;
-}
-
-.desktop-pet-container:hover .pet-speech-balloon {
-  box-shadow: 0 8px 22px rgba(106, 69, 35, 0.2);
-}
-
-.pet-speech-balloon {
-  position: absolute;
-  bottom: calc(100% + 4px);
-  left: 50%;
-  transform: translateX(-50%);
-  background: #ffffff;
-  border: 1.5px solid rgba(235, 180, 155, 0.9);
-  border-radius: 16px;
-  padding: 5px 10px 5px 12px;
-  font-size: 12px;
-  font-weight: 800;
-  color: #6e3d29;
-  box-shadow: 0 4px 16px rgba(106, 69, 35, 0.14);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-  pointer-events: auto;
-  animation: pop 0.2s ease-out;
-}
-
-.pet-speech-balloon.sleep-balloon {
-  background: #fdf5ef;
-  border-color: #e5cdbf;
-  color: #926d5c;
-  font-style: italic;
-}
-
-.pet-menu-toggle-btn {
-  border: 0;
-  background: #fff0e6;
-  color: var(--accent);
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.pet-menu-toggle-btn:hover {
-  background: var(--accent);
-  color: white;
-  transform: scale(1.12);
-}
-
-.pet-dog-wrapper {
-  width: 115px;
-  height: 110px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: transform 0.22s ease;
-}
-
-.pet-sprite {
-  width: 115px;
-  height: 110px;
-  object-fit: contain;
-  filter: drop-shadow(0 8px 18px rgba(87, 48, 18, 0.22));
-  pointer-events: none;
-}
-
-.pet-heart-particle {
-  position: absolute;
-  font-size: 20px;
-  pointer-events: none;
-  z-index: 50;
-  animation: floatHeart 1.6s cubic-bezier(0.2, 0.8, 0.4, 1) forwards;
-}
-
-@keyframes floatHeart {
-  0% {
-    opacity: 0;
-    transform: translate(0, 0) scale(0.5);
-  }
-  20% {
-    opacity: 1;
-    transform: translate(0, -15px) scale(1.2);
-  }
-  100% {
-    opacity: 0;
-    transform: translate(0, -60px) scale(0.8);
-  }
-}
-
-.pet-action-menu {
-  position: absolute;
-  bottom: calc(100% + 42px);
-  left: 50%;
-  transform: translateX(-50%);
-  width: 230px;
-  background: rgba(255, 253, 250, 0.98);
-  border: 1.5px solid #ebd4c6;
-  border-radius: 20px;
-  box-shadow: 0 14px 40px rgba(92, 54, 30, 0.2);
-  padding: 12px;
-  z-index: 60;
-  animation: pop 0.2s ease-out;
-  cursor: default;
-}
-
-.pet-menu-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-bottom: 8px;
-  margin-bottom: 8px;
-  border-bottom: 1px dashed #eedacf;
-}
-
-.pet-menu-title {
-  font-size: 12px;
-  font-weight: 800;
-  color: #5d3525;
-}
-
-.pet-menu-close {
-  border: 0;
-  background: transparent;
-  color: #a47c6d;
-  cursor: pointer;
-  padding: 2px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-}
-
-.pet-menu-close:hover {
-  background: #fbeee6;
-  color: #5d3525;
-}
-
-.pet-menu-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-}
-
-.pet-action-btn {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
-  border-radius: 12px;
-  border: 1px solid #eddcd1;
-  background: #fffefd;
-  color: #6a3e2e;
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.pet-action-btn:hover {
-  background: #fdf2ea;
-  border-color: #dda28a;
-  transform: translateY(-1px);
-}
-
-.floating-toy-entity {
-  position: fixed;
-  font-size: 32px;
-  z-index: 55;
-  pointer-events: none;
-  animation: tossBounce 1.2s cubic-bezier(0.25, 1, 0.5, 1);
-}
-
-@keyframes tossBounce {
-  0% {
-    opacity: 0;
-    transform: scale(0.4) translateY(20px);
-  }
-  30% {
-    opacity: 1;
-    transform: scale(1.2) translateY(-40px);
-  }
-  70% {
-    opacity: 1;
-    transform: scale(1) translateY(10px);
-  }
-  100% {
-    opacity: 0;
-    transform: scale(0.6) translateY(0);
-  }
-}
-
-.floating-dog {
-  position: fixed;
-  right: 32px;
-  bottom: 28px;
-  width: 125px;
-  height: 115px;
-  border: 0;
-  background: transparent;
-  z-index: 35;
-  cursor: pointer;
-  transition: all 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
-}
-
-.floating-dog:hover {
-  transform: translateY(-6px) scale(1.08);
-}
-
-.floating-dog .voonie-dog {
-  width: 115px;
-  height: 110px;
-  object-fit: contain;
-  filter: drop-shadow(0 8px 18px rgba(87, 48, 18, 0.22));
-}
-
-.floating-dog > span:not(.voonie-dog) {
-  position: absolute;
-  bottom: calc(100% + 4px);
-  right: 4px;
-  background: #ffffff;
-  border: 1.5px solid rgba(235, 180, 155, 0.9);
-  border-radius: 14px 14px 2px 14px;
-  padding: 6px 12px;
-  font-size: 12px;
-  font-weight: 800;
-  color: #70412e;
-  box-shadow: 0 4px 16px rgba(106, 69, 35, 0.16);
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-/* ===================================================
    FLOATING CHAT WINDOW
    =================================================== */
 .chat-panel, .floating-chat-window {
@@ -1971,8 +1707,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
   width: 3px;
   border-radius: 2px;
   background: #d94f45;
-  min-height: 4px;
-  transition: height 0.08s ease;
+  height: 100%;
+  transition: transform 0.08s ease;
 }
 
 .cancel-recording {
@@ -3667,7 +3403,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
   width: 60px;
   height: 60px;
   display: block;
-  background-image: url("/voonie-mascot-main.png");
+  background-image: url("/voonie-mascot-main-v2.png");
   background-size: 135% 135%;
   background-position: center;
   border-radius: 50%;
@@ -3868,6 +3604,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
    Desktop Pet Container & Living State Machine Styles
    ========================================================================== */
 .desktop-pet-container {
+  width: 125px;
+  height: 115px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  transition: transform 0.2s ease;
   position: fixed;
   top: 0;
   left: 0;

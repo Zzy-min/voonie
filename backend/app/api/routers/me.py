@@ -1,13 +1,14 @@
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Request, Response, status
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from voonie.backend.app.api.deps import get_current_user
 from voonie.backend.app.api.content_review import review_text
 from voonie.backend.app.db.models import Character, CharacterReference, DailyDiary, DiaryArtifact, DiaryEntry, DiaryReference, Job, MemoryItem, Panel, PetSession, RateLimitCounter, RefreshToken, User
 from voonie.backend.app.db.session import get_db
+from voonie.backend.app.services.guest_account_merge import preserve_device_quota
 from voonie.backend.app.schemas.me import PreferencesResponse, PreferencesUpdate
 
 
@@ -121,7 +122,16 @@ async def delete_data(
     await db.execute(delete(DiaryEntry).where(DiaryEntry.user_id == user_id))
     await db.execute(delete(Job).where(Job.user_id == user_id))
     await db.execute(delete(RefreshToken).where(RefreshToken.user_id == user_id))
+    await db.refresh(current_user, ["guest_generated_count"])
+    await preserve_device_quota(db, current_user)
     await db.delete(current_user)
+    await db.flush()
+    # Older SQLite databases may have an FTS index without the removal trigger.
+    if db.get_bind().dialect.name == "sqlite" and await db.scalar(text(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='diary_search_fts' "
+        "AND NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='diary_fts_remove_user')"
+    )):
+        await db.execute(text("DELETE FROM diary_search_fts WHERE user_id=:uid"), {"uid": user_id})
     await db.commit()
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
     request.app.state.image_service.identity_cache.clear_owner(user_id)

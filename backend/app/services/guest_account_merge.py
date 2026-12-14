@@ -11,6 +11,16 @@ from voonie.backend.app.db.models import (
 )
 
 
+async def preserve_device_quota(db: AsyncSession, guest: User) -> None:
+    if guest.device_id:
+        quota = await db.get(GuestDeviceQuota, guest.device_id)
+        guest_used = int(guest.guest_generated_count or 0)
+        if quota is None:
+            db.add(GuestDeviceQuota(device_id=guest.device_id, used_count=guest_used))
+        else:
+            quota.used_count = max(int(quota.used_count or 0), guest_used)
+
+
 async def merge_guest_account(db: AsyncSession, guest: User, owner: User) -> None:
     if guest.id == owner.id:
         return
@@ -73,13 +83,7 @@ async def merge_guest_account(db: AsyncSession, guest: User, owner: User) -> Non
     await db.execute(update(ShareReport).where(ShareReport.reporter_user_id == guest.id).values(reporter_user_id=owner.id))
     await db.execute(delete(RateLimitCounter).where(RateLimitCounter.user_id == guest.id))
 
-    if guest.device_id:
-        quota = await db.get(GuestDeviceQuota, guest.device_id)
-        guest_used = int(guest.guest_generated_count or 0)
-        if quota is None:
-            db.add(GuestDeviceQuota(device_id=guest.device_id, used_count=guest_used))
-        else:
-            quota.used_count = max(int(quota.used_count or 0), guest_used)
+    await preserve_device_quota(db, guest)
 
     email_to_transfer = guest.email if guest.email and not owner.email else None
     password_to_transfer = guest.password_hash if email_to_transfer else None

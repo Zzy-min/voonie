@@ -4,9 +4,10 @@ import type { CompanionGrowth, DiaryItem, WeeklyLetter } from "./apiTypes";
 function toDateKey(raw?: string): string {
   if (!raw) return "";
   const trimmed = String(raw).trim();
-  const match = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
+  const match = trimmed.match(/^(\d{4}-\d{2}-\d{2})$/);
   if (match) return match[1];
-  const d = new Date(trimmed);
+  const iso = trimmed.replace(" ", "T").replace(/(\.\d{3})\d+/, "$1");
+  const d = new Date(/(Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? iso : iso + "Z");
   if (Number.isNaN(d.getTime())) return "";
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");
@@ -76,7 +77,7 @@ export function buildLocalWeeklyLetter(
   days = 7,
   now: Date = new Date(),
 ): WeeklyLetter {
-  const safeDays = Math.max(1, Math.min(30, Number(days) || 7));
+  const safeDays = Math.max(1, Math.min(30, Number.isFinite(days) ? Math.trunc(days) : 7));
   const endDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const startDate = new Date(endDate);
   startDate.setDate(startDate.getDate() - (safeDays - 1));
@@ -85,7 +86,7 @@ export function buildLocalWeeklyLetter(
 
   const recent: DiaryItem[] = [];
   const activeDates = new Set<string>();
-  const moodBreakdown: Record<string, number> = {};
+  const moodBreakdown: Record<string, number> = Object.create(null);
 
   for (const item of diaries || []) {
     const key = toDateKey(item.entry_date || item.created_at);

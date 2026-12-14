@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useEffectEvent, useRef, useCallback } from "react";
 import {
   MessageCircle,
   Moon,
@@ -67,6 +67,26 @@ export function DesktopPet({
   const statusTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const isInteractingRef = useRef(false);
 
+  // Each animation owns at most one timer, even during rapid interactions.
+  const timers = useRef(new Map<string, number>());
+  const schedule = useCallback((key: string, callback: () => void, delay: number) => {
+    const pending = timers.current;
+    window.clearTimeout(pending.get(key));
+    pending.set(key, window.setTimeout(() => {
+      pending.delete(key);
+      callback();
+    }, delay));
+  }, []);
+
+  useEffect(() => {
+    const pending = timers.current;
+    return () => {
+      pending.forEach((timer) => window.clearTimeout(timer));
+      pending.clear();
+      if (statusTimeoutRef.current) clearTimeout(statusTimeoutRef.current);
+    };
+  }, []);
+
   // Position initialization
   /* eslint-disable react-hooks/set-state-in-effect -- browser geometry and external app state are synchronized after hydration */
   useEffect(() => {
@@ -79,7 +99,10 @@ export function DesktopPet({
   }, []);
 
   // Sync external app states (listening to voice, thinking AI, talking, happy)
-  useEffect(() => {
+  const syncAppState = useEffectEvent(() => {
+    if (statusTimeoutRef.current) clearTimeout(statusTimeoutRef.current);
+    window.clearTimeout(timers.current.get("action"));
+    setIsWandering(false);
     if (appState === "listening") {
       setPetState("listening");
       setPose("look");
@@ -102,8 +125,10 @@ export function DesktopPet({
         x: (Math.random() - 0.5) * 40,
         y: -10 - i * 15,
       }));
-      setHearts((prev) => [...prev, ...newHearts]);
+      setHearts(newHearts);
+      schedule("hearts", () => setHearts([]), 2400);
     } else if (!isDragging && petState !== "sleepy") {
+      setStatusText("和我说话吧🐾");
       if (isHovered) {
         setPetState("curious");
         setPose("look");
@@ -112,24 +137,22 @@ export function DesktopPet({
         setPose("sit");
       }
     }
-  }, [appState, isDragging, isHovered, petState]);
+  });
+  useEffect(() => {
+    syncAppState();
+  }, [appState]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   const showSpeech = useCallback((text: string, durationMs = 4000) => {
     setStatusText(text);
     if (statusTimeoutRef.current) clearTimeout(statusTimeoutRef.current);
     statusTimeoutRef.current = setTimeout(() => {
-      setStatusText(petState === "sleepy" ? "Zzz..." : "和我说话吧🐾");
+      setStatusText("和我说话吧🐾");
     }, durationMs);
-  }, [petState]);
+  }, []);
 
-  const resetIdle = useCallback(() => {
+  const scheduleSleep = useCallback(() => {
     if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
-    if (petState === "sleepy") {
-      setPetState("idle");
-      setPose("sit");
-      showSpeech("呜~ 我醒啦！汪汪！", 2500);
-    }
     idleTimerRef.current = setTimeout(() => {
       if (!isDragging && !chatOpen && appState === "idle") {
         setPetState("sleepy");
@@ -137,7 +160,16 @@ export function DesktopPet({
         setStatusText("Zzz...");
       }
     }, 45000);
-  }, [petState, isDragging, chatOpen, appState, showSpeech]);
+  }, [isDragging, chatOpen, appState]);
+
+  const resetIdle = useCallback(() => {
+    scheduleSleep();
+    if (petState === "sleepy") {
+      setPetState("idle");
+      setPose("sit");
+      showSpeech("呜~ 我醒啦！汪汪！", 2500);
+    }
+  }, [scheduleSleep, petState, showSpeech]);
 
   // Handle gentle random wandering
   const wanderToRandomPoint = useCallback(() => {
@@ -167,7 +199,7 @@ export function DesktopPet({
 
     setPos({ x: targetX, y: targetY });
 
-    setTimeout(() => {
+    schedule("action", () => {
       setIsWandering(false);
       setPetState((curr) => {
         if (curr === "sleepy") return "sleepy";
@@ -176,7 +208,7 @@ export function DesktopPet({
         return "idle";
       });
     }, 2800);
-  }, [pos, isDragging, petState, autoWalkEnabled, chatOpen, appState, showSpeech]);
+  }, [schedule, pos, isDragging, petState, autoWalkEnabled, chatOpen, appState, showSpeech]);
 
   // Wandering timer
   useEffect(() => {
@@ -189,18 +221,25 @@ export function DesktopPet({
     return () => clearInterval(interval);
   }, [autoWalkEnabled, petState, chatOpen, appState, isDragging, wanderToRandomPoint]);
 
-  // User activity resets idle timer
+  const onActivity = useEffectEvent(() => resetIdle());
   useEffect(() => {
-    const handleActivity = () => resetIdle();
+    let lastMove = -Infinity;
+    const handleActivity = (event: Event) => {
+      if (event.type === "mousemove") {
+        if (event.timeStamp - lastMove < 500) return;
+        lastMove = event.timeStamp;
+      }
+      onActivity();
+    };
+    scheduleSleep();
     window.addEventListener("mousemove", handleActivity, { passive: true });
     window.addEventListener("keydown", handleActivity, { passive: true });
     return () => {
       window.removeEventListener("mousemove", handleActivity);
       window.removeEventListener("keydown", handleActivity);
       if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
-      if (statusTimeoutRef.current) clearTimeout(statusTimeoutRef.current);
     };
-  }, [resetIdle]);
+  }, [scheduleSleep]);
 
   // Dragging logic with strict button/dock event isolation
   const handleMouseDown = (e: React.MouseEvent) => {
@@ -328,6 +367,7 @@ export function DesktopPet({
   const petHead = (e?: React.MouseEvent) => {
     e?.stopPropagation();
     resetIdle();
+    setIsWandering(false);
     setPetState("happy");
     setPose("happy");
     const phrases = [
@@ -342,10 +382,10 @@ export function DesktopPet({
       x: (Math.random() - 0.5) * 50,
       y: -10 - i * 16,
     }));
-    setHearts((prev) => [...prev, ...newHearts]);
+    setHearts(newHearts);
+    schedule("hearts", () => setHearts([]), 2400);
 
-    setTimeout(() => {
-      setHearts((prev) => prev.filter((h) => !newHearts.some((nh) => nh.id === h.id)));
+    schedule("action", () => {
       setPose("sit");
       setPetState("idle");
     }, 2400);
@@ -354,16 +394,17 @@ export function DesktopPet({
   const feedBone = (e?: React.MouseEvent) => {
     e?.stopPropagation();
     resetIdle();
+    setIsWandering(false);
     setToyAnim({ type: "bone", x: 0, y: 0 });
     setPose("play");
     setPetState("happy");
     showSpeech("嗷呜！大肉骨头太香啦！🍖✨", 3200);
 
-    setTimeout(() => {
+    schedule("toy", () => {
       setToyAnim(null);
     }, 1500);
 
-    setTimeout(() => {
+    schedule("action", () => {
       setPose("sit");
       setPetState("idle");
     }, 2500);
@@ -373,16 +414,17 @@ export function DesktopPet({
   const playBall = (e?: React.MouseEvent) => {
     e?.stopPropagation();
     resetIdle();
+    setIsWandering(false);
     setToyAnim({ type: "ball", x: 20, y: 0 });
     setPose("run");
     setPetState("happy");
     showSpeech("汪汪！接住小皮球啦！再扔一次嘛~ ⚽", 3200);
 
-    setTimeout(() => {
+    schedule("toy", () => {
       setToyAnim(null);
     }, 1500);
 
-    setTimeout(() => {
+    schedule("action", () => {
       setPose("sit");
       setPetState("idle");
     }, 2500);
@@ -391,6 +433,9 @@ export function DesktopPet({
 
   const toggleSleep = (e?: React.MouseEvent) => {
     e?.stopPropagation();
+    window.clearTimeout(timers.current.get("action"));
+    setIsWandering(false);
+    if (statusTimeoutRef.current) clearTimeout(statusTimeoutRef.current);
     if (petState === "sleepy") {
       setPetState("idle");
       setPose("sit");

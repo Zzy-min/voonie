@@ -6,7 +6,15 @@ function createLocalDiaryStore(storage) {
   const overrides = new Map();
   const cache = new Map();
   const clone = (value) => JSON.parse(JSON.stringify(value));
+  // JSON persistence drops null prototypes. Restore dictionaries on every mutable copy.
   function read(scope) {
+    const state = load(scope);
+    for (const key of ["items", "pins", "localIds"]) {
+      state[key] = Object.assign(Object.create(null), state[key]);
+    }
+    return state;
+  }
+  function load(scope) {
     if (!scope) return empty();
     if (cache.has(scope)) return clone(cache.get(scope));
     if (overrides.has(scope)) return clone(overrides.get(scope));
@@ -48,11 +56,14 @@ function createLocalDiaryStore(storage) {
   }
   return {
     list(scope) { const state = read(scope); return state.listed ? state.ids.map((id) => state.items[id]).filter(Boolean) : null; },
-    get(scope, id) { return read(scope).items[id] || null; },
+    get(scope, id) {
+      const items = (cache.get(scope) || read(scope)).items;
+      return Object.prototype.hasOwnProperty.call(items, id) ? clone(items[id]) : null;
+    },
     saveList(scope, diaries) {
-      const state = read(scope), items = {};
+      const state = read(scope), items = Object.create(null);
       const localIds = state.localIds || {};
-      const nextLocalIds = {};
+      const nextLocalIds = Object.create(null);
       const incomingIds = [];
       for (const diary of diaries) if (diary && diary.id) {
         incomingIds.push(diary.id);
@@ -75,13 +86,12 @@ function createLocalDiaryStore(storage) {
       state.pins = Object.fromEntries(Object.entries(state.pins).filter(([id]) => items[id]));
       return write(scope, state);
     },
-    save(scope, diary) {
+    save(scope, diary, localChange = true) {
       if (!diary || !diary.id) return false;
       const state = read(scope), previous = state.items[diary.id];
       if (previous && (previous.edit_version || 0) > (diary.edit_version || 0)) return true;
       state.items[diary.id] = diary;
-      state.localIds = state.localIds || {};
-      state.localIds[diary.id] = Date.now();
+      if (localChange) state.localIds[diary.id] = Date.now();
       if (!state.ids.includes(diary.id)) state.ids.unshift(diary.id);
       return write(scope, state);
     },
@@ -95,7 +105,10 @@ function createLocalDiaryStore(storage) {
       if (enabled) state.pins[id] = true; else delete state.pins[id];
       return write(scope, state);
     },
-    isPinned(scope, id) { return Boolean(read(scope).pins[id]); },
+    isPinned(scope, id) {
+      const pins = (cache.get(scope) || read(scope)).pins;
+      return Object.prototype.hasOwnProperty.call(pins, id) && Boolean(pins[id]);
+    },
     snapshot: read,
     clear(scope) {
       if (!scope) return true;

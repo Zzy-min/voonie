@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     WECHAT_CONTENT_REVIEW_ENABLED: bool = False
     HARDWARE_ENABLED: bool = False
     HARDWARE_SPEECH_ENABLED: bool = False
+    HARDWARE_AUTO_COMIC_ENABLED: bool = False
+    HARDWARE_TTS_MODEL: str = "qwen3-tts-flash"
+    HARDWARE_TTS_VOICE: str = "Cherry"
     ARQ_INLINE: bool = True
     INLINE_JOB_CONCURRENCY: int = Field(default=2, ge=1, le=8)
     COMPAT_WAIT_SECONDS: float = 15.0

@@ -8,6 +8,7 @@ import { subscribeDiaryUpdates, diarySyncLabel } from "../../utils/api";
 
 Page({
   ...homeShareHandlers,
+  inputText: "",
   data: {
     statusBarHeight: 20,
     navBarHeight: 44,
@@ -16,7 +17,6 @@ Page({
     chatVisible: false,
     showHeart: false,
     hasDraft: false,
-    inputText: "",
     diaryLoading: true,
     diaryFailed: false,
     todayDiary: null as (DiaryItem & { cover?: string }) | null,

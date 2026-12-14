@@ -72,11 +72,12 @@ test("illustrated diary keeps one reading flow and anchors images to diary text"
   const source = await readFile(path.join(root, "app", "page.tsx"), "utf8");
   const api = await readFile(path.join(root, "lib", "api.ts"), "utf8");
 
+  const story = await readFile(path.join(root, "lib", "story.ts"), "utf8");
   assert.match(source, /图文日记/);
   assert.match(source, /emotionCurve/);
   assert.match(source, /anchorText/);
   assert.match(source, /sourceExcerpt/);
-  assert.match(source, /panel\.source_excerpt \|\| panel\.anchor_text \|\| panel\.narration/);
+  assert.match(story, /panel\.source_excerpt \|\| panel\.anchor_text \|\| panel\.narration/);
   assert.match(source, /已记录.*篇日记/);
   assert.match(source, /生成图文日记/);
   assert.doesNotMatch(source, /浏览模式切换/);
@@ -237,4 +238,85 @@ test("renders sidebar skeletons deterministically", async () => {
 
   assert.equal(first, second);
   assert.match(first, /--skeleton-width:70%/);
+});
+
+test("quick notes keep their transcript, date and note id without comic controls", async () => {
+  const { toStory } = await vite.ssrLoadModule("/lib/story.ts");
+  const diary = {
+    job_id: "note-e", entry_id: "e", panels: [], title: "今天",
+    raw_transcript: "今天下雨了", created_at: "2026-12-14T12:00:00",
+    emotion: { emotion_label_zh: "平静", mood_score: 7 },
+  };
+  const note = toStory(diary);
+  assert.equal(note.isTextOnly, true);
+  assert.equal(note.jobId, "note-e");
+  assert.equal(note.dateKey, "2026-12-14");
+  assert.deepEqual(note.pages, [{ text: diary.raw_transcript, pageType: "text_only" }]);
+  assert.equal(toStory({ ...diary, job_id: "comic" }).isTextOnly, false);
+});
+
+test("refresh outages never initiate guest registration", async (t) => {
+  const api = await vite.ssrLoadModule("/lib/api.ts?outage");
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (path) => {
+    calls.push(path);
+    return new Response(null, { status: path.endsWith("/me") ? 401 : 503 });
+  });
+  await assert.rejects(api.ensureSession(), { status: 503 });
+  assert.deepEqual(calls, ["/api/v1/auth/me", "/api/v1/auth/refresh"]);
+});
+
+test("shared startup retries expired cookies once and deletes through one endpoint", async (t) => {
+  const api = await vite.ssrLoadModule("/lib/api.ts?startup");
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (path, init) => {
+    calls.push([init.method ?? "GET", path]);
+    if (calls.length === 1) return new Response(null, { status: 401 });
+    if (path.endsWith("/me")) return Response.json({ id: "user" });
+    return new Response(null, { status: 204 });
+  });
+  const users = await Promise.all([api.ensureSession(), api.ensureSession()]);
+  assert.deepEqual(users, [{ id: "user" }, { id: "user" }]);
+  await api.deleteStory("job", "e");
+  await api.deleteStory("note-e", "e");
+  await api.deleteStory(undefined, "e");
+  assert.deepEqual(calls, [
+    ["GET", "/api/v1/auth/me"], ["POST", "/api/v1/auth/refresh"], ["GET", "/api/v1/auth/me"],
+    ["DELETE", "/api/v1/diaries/job"], ["DELETE", "/api/v1/diaries/note-e"], ["DELETE", "/api/v1/entries/e"],
+  ]);
+});
+
+test("job SSE supports named events split across chunks, cancellation and polling fallback", async (t) => {
+  const api = await vite.ssrLoadModule("/lib/api.ts?stream");
+  const calls = [];
+  const progress = [];
+  const data = new TextEncoder().encode(
+    'event: rendering\ndata: {"job_id":"j","stage":"插图","status":"running"}\n\nevent: done\ndata: {"job_id":"j","status":"done"}\n\n',
+  );
+  t.mock.method(globalThis, "fetch", async (path) => {
+    calls.push(path);
+    if (path.endsWith("/me")) return Response.json({ id: "user" });
+    if (path.endsWith("/j/events")) return new Response(new ReadableStream({
+      start(controller) {
+        for (const byte of data) controller.enqueue(Uint8Array.of(byte));
+        controller.close();
+      },
+    }), { headers: { "content-type": "text/event-stream; charset=utf-8" } });
+    if (path.endsWith("/events")) return new Response(null, { status: 404 });
+    return Response.json({ job_id: "k", status: "failed" });
+  });
+  assert.equal((await api.waitForJob("j", (job) => progress.push(job))).status, "done");
+  assert.equal(progress[0].stage, "插图");
+  assert.equal((await api.waitForJob("k")).status, "failed");
+  await assert.rejects(api.waitForJob("cancel", undefined, AbortSignal.abort()), { name: "AbortError" });
+  assert.deepEqual(calls, ["/api/v1/auth/me", "/api/v1/jobs/j/events", "/api/v1/jobs/k/events", "/api/v1/jobs/k"]);
+});
+
+test("account switch and logout clear records and ignore superseded loads", async () => {
+  const pageSrc = await readFile(path.join(root, "app/page.tsx"), "utf8");
+  assert.match(pageSrc, /const clearAccountView = useCallback\(\(\) => \{\s*loadGenerationRef\.current \+= 1;\s*setRecords\(\[\]\);\s*setCurrentStory\(null\);/);
+  assert.match(pageSrc, /const generation = \+\+loadGenerationRef\.current;/);
+  assert.match(pageSrc, /if \(generation !== loadGenerationRef\.current\) return;/);
+  assert.match(pageSrc, /await logoutUser\(\);\s*setCurrentUser\(null\);\s*clearAccountView\(\);/);
+  assert.match(pageSrc, /onSuccess=\{\(user\) => \{\s*setCurrentUser\(user\);\s*clearAccountView\(\);/);
 });

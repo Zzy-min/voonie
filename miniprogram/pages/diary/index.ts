@@ -134,7 +134,7 @@ Page({
     if (!item) { this.setData({ loading: false, failed: false, diary: null }); return; }
     const panels = Array.isArray(item.panels) ? item.panels : [];
     const references = (item.reference_images || []).filter((ref) => ref.include_in_content);
-    const urls = [...references.map((ref) => ref.image_url), ...panels.map((panel) => panel.image_url)];
+    const urls = [...references.map((ref) => ref.image_url), ...panels.map((panel) => panel.image_url || "")];
     const contentBlocks = buildContentBlocks(item.full_content || "", urls, [
       ...references.map((ref) => ref.paragraph_anchor || ""), ...panels.map((panel) => panel.anchor_text || panel.source_excerpt || ""),
     ]).map((block) => block.type === "image" ? { ...block, sourceUrl: block.url, url: "", imageStatus: "loading" } : block);
@@ -143,18 +143,21 @@ Page({
     contentBlocks.filter((block) => block.type === "image").forEach((block) => this.loadDiaryImage(block.key, version));
   },
 
-  async loadDiaryImage(key: string, version = this.renderRevision, force = false) {
+  async loadDiaryImage(key: string, version?: number, force = false) {
+    version ??= this.renderRevision;
     const scope = getSessionScope();
     const index = this.data.contentBlocks.findIndex((block) => block.key === key);
     const block = this.data.contentBlocks[index];
     if (!block?.sourceUrl) return;
-    this.setData({ [`contentBlocks[${index}].imageStatus`]: "loading" });
+    if (block.imageStatus !== "loading") this.setData({ [`contentBlocks[${index}].imageStatus`]: "loading" });
     try {
       const url = await authenticatedMediaUrl(block.sourceUrl, force);
       if (version !== this.renderRevision || scope !== getSessionScope()) return;
-      this.setData({ [`contentBlocks[${index}].url`]: url, [`contentBlocks[${index}].imageStatus`]: "ready" });
-      const urls = this.data.contentBlocks.filter((item) => item.type === "image" && item.url).map((item) => item.url!);
-      this.setData({ illustrationUrls: urls, illustrationUrl: urls[0] || "" });
+      const urls = this.data.contentBlocks.map((item, i) => i === index ? url : item.type === "image" ? item.url : "").filter(Boolean) as string[];
+      this.setData({
+        [`contentBlocks[${index}].url`]: url, [`contentBlocks[${index}].imageStatus`]: "ready",
+        illustrationUrls: urls, illustrationUrl: urls[0] || "",
+      });
     } catch {
       if (version === this.renderRevision && scope === getSessionScope()) this.setData({ [`contentBlocks[${index}].imageStatus`]: "failed" });
     }

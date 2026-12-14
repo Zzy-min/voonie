@@ -243,7 +243,7 @@ Page({
     }
     this.setData({ letterLoading: true });
     this.scrollToLatest();
-    let letter = null;
+    let letter: Awaited<ReturnType<typeof getWeeklyLetter>> = null;
     try {
       letter = await getWeeklyLetter(7);
     } finally {

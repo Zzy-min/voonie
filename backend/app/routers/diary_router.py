@@ -5,7 +5,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
+from sqlalchemy import func, null, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -110,7 +110,7 @@ def _quick_note_response(entry: DiaryEntry) -> ComicGenerationResponse:
         task_id=note_id,
         job_id=note_id,
         entry_id=entry.id,
-        title=title,
+        title=entry.title or title,
         raw_transcript=text_val,
         organized_diary=text_val,
         emotion={
@@ -128,7 +128,7 @@ def _quick_note_response(entry: DiaryEntry) -> ComicGenerationResponse:
         composite_comic_url=None,
         companion_note="已记录为轻量文字日记。",
         created_at=utc_isoformat(entry.entry_date or entry.created_at) or datetime.now(timezone.utc).isoformat(),
-        edit_version=0,
+        edit_version=entry.edit_version,
         entry_date=utc_isoformat(entry.entry_date),
         timezone=entry.timezone,
         updated_at=utc_isoformat(entry.updated_at),
@@ -190,6 +190,8 @@ async def run_compat_job(
         raise HTTPException(status_code=409, detail="An unfinished request already uses this idempotency key")
     await db.refresh(job)
     context = {
+        "settings": request.app.state.settings,
+        "wechat_subscribe_client": getattr(request.app.state, "wechat_subscribe_client", None),
         "session_factory": request.app.state.db_session_factory,
         "storyboard_agent": request.app.state.storyboard_agent,
         "image_service": request.app.state.image_service,
@@ -229,49 +231,57 @@ async def list_diaries(
     if start_date is not None and end_date is not None and start_date > end_date:
         raise HTTPException(status_code=422, detail="start_date must not be after end_date")
 
-    statement = (
-        select(Job, DiaryEntry)
-        .join(DiaryArtifact, DiaryArtifact.job_id == Job.id)
+    # Page lightweight keys first so the DB only loads full job payloads for
+    # the requested slice. Keep comics whose source entry is no longer present.
+    comics = (
+        select(
+            Job.id.label("job_id"),
+            DiaryEntry.id.label("entry_id"),
+            func.coalesce(DiaryEntry.entry_date, Job.created_at).label("recorded_at"),
+            Job.created_at.label("created_at"),
+        )
+        .join_from(Job, DiaryArtifact, DiaryArtifact.job_id == Job.id)
         .outerjoin(
             DiaryEntry,
             (DiaryEntry.id == DiaryArtifact.entry_id) & (DiaryEntry.user_id == current_user.id),
         )
-        .where(Job.user_id == current_user.id, Job.status == "done")
-        .order_by(Job.created_at.desc(), Job.id.desc())
+        .where(Job.user_id == current_user.id, DiaryArtifact.user_id == current_user.id, Job.status == "done")
+    )
+    has_artifact = select(DiaryArtifact.id).where(
+        DiaryArtifact.entry_id == DiaryEntry.id, DiaryArtifact.user_id == current_user.id,
+    ).exists()
+    notes = select(null(), DiaryEntry.id, DiaryEntry.entry_date, DiaryEntry.created_at).where(
+        DiaryEntry.user_id == current_user.id,
+        DiaryEntry.status == "confirmed",
+        ~has_artifact,
     )
     if start_date is not None:
-        statement = statement.where(DiaryEntry.entry_date >= start_date)
+        comics = comics.where(DiaryEntry.entry_date >= start_date)
+        notes = notes.where(DiaryEntry.entry_date >= start_date)
     if end_date is not None:
-        statement = statement.where(DiaryEntry.entry_date <= end_date)
-    rows = (await db.execute(statement)).all()
-    items = [compatibility_response(job, entry) for job, entry in rows]
+        comics = comics.where(DiaryEntry.entry_date <= end_date)
+        notes = notes.where(DiaryEntry.entry_date <= end_date)
 
-    # Include confirmed text/voice-only quick notes that do not have a DiaryArtifact yet.
-    artifact_entry_ids = select(DiaryArtifact.entry_id).where(
-        DiaryArtifact.user_id == current_user.id,
-        DiaryArtifact.entry_id.is_not(None),
-    )
-    note_stmt = (
-        select(DiaryEntry)
-        .where(
-            DiaryEntry.user_id == current_user.id,
-            DiaryEntry.status == "confirmed",
-            ~DiaryEntry.id.in_(artifact_entry_ids),
+    combined = comics.union_all(notes).subquery()
+
+    def ordering(keys):
+        return (
+            keys.recorded_at.desc(), keys.job_id.is_(None), keys.created_at.desc(),
+            keys.job_id.desc(), keys.entry_id.desc(),
         )
-        .order_by(DiaryEntry.entry_date.desc(), DiaryEntry.created_at.desc())
+
+    page = select(combined).order_by(*ordering(combined.c)).offset(offset).limit(limit).subquery()
+    statement = (
+        select(Job, DiaryEntry)
+        .select_from(page)
+        .outerjoin(Job, Job.id == page.c.job_id)
+        .outerjoin(DiaryEntry, DiaryEntry.id == page.c.entry_id)
+        .order_by(*ordering(page.c))
     )
-    if start_date is not None:
-        note_stmt = note_stmt.where(DiaryEntry.entry_date >= start_date)
-    if end_date is not None:
-        note_stmt = note_stmt.where(DiaryEntry.entry_date <= end_date)
-    note_rows = (await db.scalars(note_stmt)).all()
-    items.extend(_quick_note_response(entry) for entry in note_rows)
-    items.sort(key=lambda item: item.entry_date or item.created_at, reverse=True)
-    if offset:
-        items = items[offset:]
-    if limit is not None:
-        items = items[:limit]
-    return items
+    return [
+        compatibility_response(job, entry) if job is not None else _quick_note_response(entry)
+        for job, entry in await db.execute(statement)
+    ]
 
 
 @router.get("/{job_id}", response_model=ComicGenerationResponse)
@@ -311,23 +321,35 @@ async def edit_diary(
     db: AsyncSession = Depends(get_db),
 ):
     if job_id.startswith("note-"):
-        entry = await db.scalar(
-            select(DiaryEntry).where(
-                DiaryEntry.id == job_id[5:],
-                DiaryEntry.user_id == current_user.id,
-                DiaryEntry.status == "confirmed",
-            )
+        owned_note = (
+            DiaryEntry.id == job_id[5:],
+            DiaryEntry.user_id == current_user.id,
+            DiaryEntry.status == "confirmed",
         )
-        if entry is None:
+        version_query = select(DiaryEntry.edit_version).where(*owned_note)
+        current_version = await db.scalar(version_query)
+        if current_version is None:
             raise HTTPException(status_code=404, detail="Diary not found")
-        await review_text(request, current_user, f"{payload.title}\n{payload.content}")
-        entry.redacted_text = payload.content
-        await db.commit()
-        await db.refresh(entry)
-        resp = _quick_note_response(entry)
-        resp.title = payload.title
-        resp.edit_version = payload.expected_version + 1
-        return resp
+        if payload.expected_version == current_version:
+            await review_text(request, current_user, f"{payload.title}\n{payload.content}")
+            updated = await db.scalar(
+                update(DiaryEntry)
+                .where(*owned_note, DiaryEntry.edit_version == payload.expected_version)
+                .values(title=payload.title, redacted_text=payload.content, edit_version=DiaryEntry.edit_version + 1)
+                .returning(DiaryEntry)
+            )
+            if updated is not None:
+                response = _quick_note_response(updated)
+                await db.commit()
+                return response
+            current_version = await db.scalar(version_query)
+            if current_version is None:
+                raise HTTPException(status_code=404, detail="Diary not found")
+        raise HTTPException(status_code=409, detail={
+            "code": "edit_conflict",
+            "message": "Diary was edited on another device",
+            "current_version": current_version,
+        })
     job = await db.scalar(
         select(Job)
         .join(DiaryArtifact, DiaryArtifact.job_id == Job.id)

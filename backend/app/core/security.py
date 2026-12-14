@@ -41,7 +41,7 @@ def create_token(
     return encoded, expires_at
 
 
-def decode_token(token: str, expected_type: str, settings: Settings) -> dict:
+def decode_token(token: str, expected_type: str, settings: Settings, *, for_logout: bool = False) -> dict:
     try:
         payload = jwt.decode(
             token,
@@ -50,12 +50,16 @@ def decode_token(token: str, expected_type: str, settings: Settings) -> dict:
             issuer=settings.JWT_ISSUER,
             audience=settings.JWT_AUDIENCE,
             leeway=10,
-            options={"require": ["sub", "type", "iss", "aud", "iat", "exp", "jti"]},
+            options={"verify_exp": not (for_logout and expected_type == "access"), "require": ["sub", "type", "iss", "aud", "iat", "exp", "jti"]},
         )
     except InvalidTokenError as exc:
         raise TokenValidationError("Token validation failed") from exc
     if payload.get("type") != expected_type:
         raise TokenValidationError("Unexpected token type")
+    if for_logout and expected_type == "access":
+        # Only permit revocation during the corresponding refresh lifetime.
+        if payload["iat"] + settings.REFRESH_TOKEN_DAYS * 86400 < datetime.now(timezone.utc).timestamp():
+            raise TokenValidationError("Session expired")
     return payload
 
 

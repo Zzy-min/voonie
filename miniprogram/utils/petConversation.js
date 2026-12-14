@@ -3,6 +3,13 @@ const stores = new Set();
 function notifySessionChanged() { stores.forEach((store) => store.sync()); }
 function createConversationStore(storage, getScope, sender) {
   let scope = "", messages = [], pending = false, revision = 0;
+  // Preserve the in-flight turn even if newer local exchanges fill the window.
+  const trim = (...protectedMessages) => {
+    while (messages.length > 40) {
+      const index = messages.findIndex(item => !protectedMessages.includes(item) && item.status !== "pending");
+      messages.splice(index, 1);
+    }
+  };
   const listeners = new Set();
   // Render old face labels without rewriting the user's stored original text.
   const snapshot = () => ({ messages: messages.map((item) => ({ ...item, content: normalizeChatInput(item.content).inputValue })), loading: pending });
@@ -46,7 +53,7 @@ function createConversationStore(storage, getScope, sender) {
         status: "sent",
       };
       messages.push(petMsg);
-      messages = messages.slice(-40);
+      trim();
       save();
       emit();
       return petMsg;
@@ -65,7 +72,7 @@ function createConversationStore(storage, getScope, sender) {
       const message = retry || { id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, role: "user", content };
       message.status = "pending"; message.error = "";
       if (!retry) messages.push(message);
-      messages = messages.slice(-40); pending = true; save(); emit();
+      trim(); pending = true; save(); emit();
       const owner = scope, version = revision;
       try {
         const result = await sender(content, { ...options, history });
@@ -73,13 +80,15 @@ function createConversationStore(storage, getScope, sender) {
         if (owner !== scope || version !== revision) return;
         if (!result || typeof result.reply !== "string" || !result.reply.trim()) throw new Error("回复暂时未完成，请重试");
         message.status = "sent";
-        messages.splice(messages.indexOf(message) + 1, 0, { id: `pet-${message.id}`, role: "pet", content: result.reply, status: "sent" });
+        const reply = { id: `pet-${message.id}`, role: "pet", content: result.reply, status: "sent" };
+        messages.splice(messages.indexOf(message) + 1, 0, reply);
+        trim(message, reply);
       } catch (error) {
         store.sync();
         if (owner !== scope || version !== revision) return;
         message.status = "failed"; message.error = error.message || "回复失败，请重试";
       } finally {
-        if (owner === scope && version === revision) { messages = messages.slice(-40); pending = false; save(); emit(); }
+        if (owner === scope && version === revision) { pending = false; save(); emit(); }
       }
     },
   };

@@ -1,5 +1,5 @@
 from collections import Counter
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -33,15 +33,16 @@ def compute_companion_growth(
     today: date | None = None,
 ) -> dict[str, Any]:
     """Compute lightweight Vonnie companion growth and unlockable desk trinkets."""
-    unique_dates = sorted(set(entry_dates), reverse=True)
+    anchor = today or datetime.now(SHANGHAI_TZ).date()
+    date_set = {d for d in entry_dates if d <= anchor}
     streak_days = 0
-    if unique_dates:
-        anchor = today or unique_dates[0]
-        if (anchor - unique_dates[0]).days <= 1:
-            cursor = unique_dates[0]
-            date_set = set(unique_dates)
+    if date_set:
+        cursor = max(date_set)
+        if (anchor - cursor).days <= 1:
             while cursor in date_set:
                 streak_days += 1
+                if cursor == date.min:
+                    break
                 cursor -= timedelta(days=1)
 
     stage = next(label for threshold, label in _STAGE_RULES if total_diaries >= threshold)
@@ -49,7 +50,11 @@ def compute_companion_growth(
     if len(set(m for m in moods if m)) >= 3 and "彩虹贴纸" not in unlocked_items:
         unlocked_items.append("彩虹贴纸")
 
-    next_milestone = next((threshold for threshold, _ in reversed(_UNLOCKABLE_ITEMS) if total_diaries < threshold), 30)
+    # After the final stage, keep the same rolling weekly target as the local client.
+    next_milestone = next(
+        (threshold for threshold, _ in _UNLOCKABLE_ITEMS if total_diaries < threshold),
+        30 if total_diaries < 30 else total_diaries + 7,
+    )
     return {
         "total_diaries": total_diaries,
         "streak_days": streak_days,
@@ -72,26 +77,24 @@ async def _load_user_growth_inputs(
     total_artifacts = (
         await db.scalar(select(func.count()).select_from(DiaryArtifact).where(DiaryArtifact.user_id == user_id))
     ) or 0
-    entry_rows = (
-        await db.execute(
-            select(DiaryEntry.entry_date, DiaryEntry.emotion_json)
-            .where(DiaryEntry.user_id == user_id, DiaryEntry.status == "confirmed")
-            .order_by(DiaryEntry.entry_date.desc())
-            .limit(200)
-        )
-    ).all()
-    dates: list[date] = []
-    moods: list[str] = []
-    for entry_dt, emotion_json in entry_rows:
+    entry_rows = await db.stream(
+        select(DiaryEntry.entry_date, DiaryEntry.emotion_json)
+        .where(DiaryEntry.user_id == user_id, DiaryEntry.status == "confirmed")
+        .execution_options(yield_per=500)
+    )
+    dates: set[date] = set()
+    moods: set[str] = set()
+    entry_count = 0
+    async for entry_dt, emotion_json in entry_rows:
+        entry_count += 1
         d = _to_shanghai_date(entry_dt)
         if d:
-            dates.append(d)
-        if isinstance(emotion_json, dict):
+            dates.add(d)
+        if len(moods) < 3 and isinstance(emotion_json, dict):
             label = emotion_json.get("label") or emotion_json.get("emotion_label_zh")
             if isinstance(label, str) and label.strip():
-                moods.append(label.strip())
-    total_count = max(int(total_artifacts), len(entry_rows))
-    return dates, moods, total_count
+                moods.add(label.strip())
+    return list(dates), list(moods), max(int(total_artifacts), entry_count)
 
 
 async def build_companion_growth(
@@ -117,10 +120,15 @@ async def build_weekly_letter(
     end_date = now_cn.date()
     start_date = end_date - timedelta(days=max(0, days - 1))
 
+    start_utc = datetime.combine(start_date, time.min, SHANGHAI_TZ).astimezone(timezone.utc)
+    stop_utc = datetime.combine(end_date + timedelta(days=1), time.min, SHANGHAI_TZ).astimezone(timezone.utc)
     entry_rows = (
         await db.execute(
             select(DiaryEntry)
-            .where(DiaryEntry.user_id == user_id, DiaryEntry.status == "confirmed")
+            .where(
+                DiaryEntry.user_id == user_id, DiaryEntry.status == "confirmed",
+                DiaryEntry.entry_date >= start_utc, DiaryEntry.entry_date < stop_utc,
+            )
             .order_by(DiaryEntry.entry_date.asc(), DiaryEntry.created_at.asc())
         )
     ).scalars().all()

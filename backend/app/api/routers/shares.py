@@ -2,7 +2,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import FileResponse
-from sqlalchemy import delete, func, select
+from sqlalchemy import case, delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,7 +34,11 @@ async def serialize(post: SharePost, viewer_id: str, db: AsyncSession) -> ShareP
     mine = set((await db.scalars(select(ShareReaction.kind).where(
         ShareReaction.post_id == post.id, ShareReaction.user_id == viewer_id
     ))).all())
-    image_url = f"/api/v1/shares/{post.id}/media/{panel.image_key.rsplit('/', 1)[-1]}" if panel and panel.image_key else None
+    return _card(post, viewer_id, artifact, author, panel.image_key if panel else None, counts, mine)
+
+
+def _card(post, viewer_id, artifact, author, image_key, counts, mine):
+    image_url = f"/api/v1/shares/{post.id}/media/{image_key.rsplit('/', 1)[-1]}" if image_key else None
     return SharePostResponse(
         # 对外一直使用可被 /diaries/{id} 打开的 job_id，不泄露内部主键。
         id=post.id, artifact_id=artifact.job_id if artifact else post.artifact_id,
@@ -75,10 +79,32 @@ async def upsert_share(payload: ShareUpsert, current_user: User = Depends(get_cu
 
 @router.get("", response_model=list[SharePostResponse], dependencies=[Depends(require_community)])
 async def list_shares(order: str = "recommend", current_user: User | None = Depends(get_optional_user), db: AsyncSession = Depends(get_db)):
-    query = select(SharePost).where(SharePost.is_public.is_(True))
-    query = query.order_by(SharePost.created_at.desc())
-    posts = list((await db.scalars(query.limit(50))).all())
-    items = [await serialize(post, current_user.id if current_user else "", db) for post in posts]
+    viewer_id = current_user.id if current_user else ""
+    cover = (select(Panel.image_key).where(Panel.artifact_id == SharePost.artifact_id)
+             .order_by(Panel.panel_no).limit(1).scalar_subquery())
+    rows = (await db.execute(
+        select(SharePost, DiaryArtifact, User, cover)
+        .join(DiaryArtifact, DiaryArtifact.id == SharePost.artifact_id)
+        .join(User, User.id == SharePost.user_id)
+        .where(SharePost.is_public.is_(True), DiaryArtifact.user_id == SharePost.user_id)
+        .order_by(SharePost.created_at.desc(), SharePost.id).limit(50)
+    )).all()
+    if not rows:
+        return []
+    counts = {post.id: {} for post, *_ in rows}
+    mine = {key: set() for key in counts}
+    reactions = await db.execute(
+        select(ShareReaction.post_id, ShareReaction.kind, func.count(),
+               func.max(case((ShareReaction.user_id == viewer_id, 1), else_=0)))
+        .where(ShareReaction.post_id.in_(list(counts)))
+        .group_by(ShareReaction.post_id, ShareReaction.kind)
+    )
+    for post_id, kind, count, reacted in reactions:
+        counts[post_id][kind] = count
+        if reacted:
+            mine[post_id].add(kind)
+    items = [_card(post, viewer_id, artifact, author, image, counts[post.id], mine[post.id])
+             for post, artifact, author, image in rows]
     if order == "recommend":
         items.sort(key=lambda item: (item.likes + item.collects * 2, item.created_at), reverse=True)
     return items

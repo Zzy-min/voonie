@@ -14,12 +14,13 @@ from voonie.backend.app.main import create_app
 from voonie.backend.app.models.schemas import ComicPanel, EmotionSummary, Storyboard
 from voonie.backend.app.services.wechat_subscribe import (
     clear_token_cache,
+    deliver_job_notification,
     send_diary_ready_notification,
 )
 from voonie.backend.app.workers.comic_job import execute_comic_job
 
 
-def _make_mock_wechat_client(sent_calls: list[dict], *, fail_first_send_40001: bool = False) -> httpx.AsyncClient:
+def _make_mock_wechat_client(sent_calls: list[dict], *, fail_first_send_40001: bool = False, outage: bool = False) -> httpx.AsyncClient:
     token_calls = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -34,6 +35,8 @@ def _make_mock_wechat_client(sent_calls: list[dict], *, fail_first_send_40001: b
             access_token = request.url.params.get("access_token")
             payload = json.loads(request.content.decode("utf-8"))
             sent_calls.append({"access_token": access_token, "body": payload})
+            if outage and len(sent_calls) == 1:
+                raise httpx.ConnectError("offline")
             if fail_first_send_40001 and access_token == "tok-1":
                 return httpx.Response(200, json={"errcode": 40001, "errmsg": "invalid credential"})
             return httpx.Response(200, json={"errcode": 0, "errmsg": "ok"})
@@ -212,7 +215,8 @@ def test_subscribe_running_job_and_deliver_on_completion(tmp_path):
         asyncio.run(mock_wx.aclose())
 
 
-def test_subscribe_already_done_job_delivers_immediately_and_idempotently(tmp_path):
+@pytest.mark.parametrize("outage", [False, True])
+def test_subscribe_already_done_job_delivers_immediately_and_idempotently(tmp_path, outage):
     clear_token_cache()
     sent_calls: list[dict] = []
     settings = Settings(
@@ -226,7 +230,7 @@ def test_subscribe_already_done_job_delivers_immediately_and_idempotently(tmp_pa
     app = create_app(settings)
 
     with TestClient(app) as client:
-        mock_wx = _make_mock_wechat_client(sent_calls)
+        mock_wx = _make_mock_wechat_client(sent_calls, outage=outage)
         app.state.wechat_subscribe_client = mock_wx
 
         async def seed():
@@ -252,10 +256,15 @@ def test_subscribe_already_done_job_delivers_immediately_and_idempotently(tmp_pa
         token, _ = create_token(user_id, "access", settings)
         headers = {"Authorization": f"Bearer {token}"}
 
+        if outage:
+            failed = client.post(f"/api/v1/jobs/{job_id}/subscribe", headers=headers, json={})
+            assert not failed.json()["delivered"]
+            assert failed.json()["reason"] == "wechat_network_error"
+
         first = client.post(
             f"/api/v1/jobs/{job_id}/subscribe",
             headers=headers,
-            json={"miniprogram_state": "formal"},
+            json={"miniprogram_state": "formal", "template_id": "forged_template"},
         )
         assert first.status_code == 200
         assert first.json() == {
@@ -264,7 +273,8 @@ def test_subscribe_already_done_job_delivers_immediately_and_idempotently(tmp_pa
             "delivered": True,
             "reason": None,
         }
-        assert len(sent_calls) == 1
+        assert len(sent_calls) == 1 + int(outage)
+        assert sent_calls[-1]["body"]["template_id"] == settings.WECHAT_DIARY_READY_TEMPLATE_ID
         assert sent_calls[0]["body"]["data"]["thing1"]["value"] == "《晴朗午后》已生成"
 
         second = client.post(
@@ -274,7 +284,7 @@ def test_subscribe_already_done_job_delivers_immediately_and_idempotently(tmp_pa
         )
         assert second.status_code == 200
         assert second.json()["reason"] == "already_delivered"
-        assert len(sent_calls) == 1
+        assert len(sent_calls) == 1 + int(outage)
 
         asyncio.run(mock_wx.aclose())
 
@@ -324,3 +334,72 @@ def test_subscribe_guest_user_returns_wechat_binding_required(tmp_path):
         assert len(sent_calls) == 0
 
         asyncio.run(mock_wx.aclose())
+
+def test_concurrent_sends_share_cold_token_and_refresh():
+    clear_token_cache()
+    settings = Settings(TESTING=True, WECHAT_APP_ID="concurrent", WECHAT_APP_SECRET="test")
+    fetches = []
+
+    async def handler(request):
+        if request.url.path.endswith("/stable_token"):
+            fetches.append(json.loads(request.content)["force_refresh"])
+            await asyncio.sleep(0.02)
+            return httpx.Response(200, json={"access_token": str(len(fetches))})
+        code = 40001 if request.url.params["access_token"] == "1" else 0
+        return httpx.Response(200, json={"errcode": code})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await asyncio.gather(*(
+                send_diary_ready_notification(settings, openid="test", job_id=str(i), client=client)
+                for i in range(5)
+            ))
+
+    assert asyncio.run(run()) == [(True, None)] * 5
+    assert fetches == [False, True]
+
+
+def test_delivery_claim_excludes_concurrent_request(tmp_path):
+    clear_token_cache()
+    settings = Settings(
+        TESTING=True, ARQ_INLINE=True, WECHAT_APP_ID="claim", WECHAT_APP_SECRET="test",
+        DATABASE_URL=f"sqlite+aiosqlite:///{(tmp_path / 'claim.db').as_posix()}",
+        TEMP_MEDIA_DIR=tmp_path / "media",
+    )
+    app = create_app(settings)
+
+    async def run():
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def handler(request):
+            if request.url.path.endswith("/stable_token"):
+                return httpx.Response(200, json={"access_token": "test"})
+            started.set()
+            await asyncio.wait_for(release.wait(), 5)
+            return httpx.Response(200, json={"errcode": 0})
+
+        async with app.state.db_session_factory() as session:
+            owner = User(wechat_openid="test", nickname="Test")
+            session.add(owner)
+            await session.flush()
+            job = Job(user_id=owner.id, type="comic", status="done", stage="done")
+            session.add(job)
+            await session.commit()
+            job_id = job.id
+
+        async def deliver():
+            async with app.state.db_session_factory() as db:
+                return await deliver_job_notification(
+                    db, settings, job_id=job_id, openid="test", miniprogram_state="trial", client=client,
+                )
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            first = asyncio.create_task(deliver())
+            await asyncio.wait_for(started.wait(), 5)
+            assert await deliver() == (False, "delivery_in_progress")
+            release.set()
+            assert await first == (True, None)
+            assert await deliver() == (True, "already_delivered")
+
+    with TestClient(app):
+        asyncio.run(run())

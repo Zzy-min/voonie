@@ -1,3 +1,4 @@
+import asyncio
 import re
 from datetime import datetime, timezone
 import hashlib
@@ -6,7 +7,7 @@ import secrets
 
 import httpx
 from fastapi import APIRouter, Depends, Request, Response, status
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,6 +23,7 @@ from voonie.backend.app.core.security import (
 )
 from voonie.backend.app.db.models import GuestDeviceQuota, Job, RefreshToken, User
 from voonie.backend.app.services.guest_generation_limit import GUEST_GENERATION_JOB_TYPES, GUEST_GENERATION_LIMIT
+from voonie.backend.app.services.wechat_subscribe import _get_stable_access_token
 from voonie.backend.app.services.guest_account_merge import merge_guest_account
 from voonie.backend.app.db.session import get_db
 from voonie.backend.app.schemas.auth import (
@@ -65,20 +67,22 @@ def require_wechat_configuration(settings, code: str, message: str) -> None:
         raise ApiError(status.HTTP_503_SERVICE_UNAVAILABLE, code, message)
 
 
-async def exchange_wechat_openid(settings, code: str) -> str:
+async def exchange_wechat_openid(request: Request, code: str) -> str:
+    settings = request.app.state.settings
+    client = request.app.state.http_client
     try:
-        async with httpx.AsyncClient(timeout=settings.WECHAT_LOGIN_TIMEOUT_SECONDS) as client:
-            exchange = await client.get(
-                "https://api.weixin.qq.com/sns/jscode2session",
-                params={
-                    "appid": settings.WECHAT_APP_ID,
-                    "secret": settings.WECHAT_APP_SECRET,
-                    "js_code": code,
-                    "grant_type": "authorization_code",
-                },
-            )
-            exchange.raise_for_status()
-            payload = exchange.json()
+        exchange = await client.get(
+            "https://api.weixin.qq.com/sns/jscode2session",
+            timeout=settings.WECHAT_LOGIN_TIMEOUT_SECONDS,
+            params={
+                "appid": settings.WECHAT_APP_ID,
+                "secret": settings.WECHAT_APP_SECRET,
+                "js_code": code,
+                "grant_type": "authorization_code",
+            },
+        )
+        exchange.raise_for_status()
+        payload = exchange.json()
     except (httpx.HTTPError, ValueError) as exc:
         raise ApiError(status.HTTP_502_BAD_GATEWAY, "wechat_service_unavailable", "微信服务暂时不可用，请稍后重试") from exc
     openid = payload.get("openid") if isinstance(payload, dict) else None
@@ -87,26 +91,27 @@ async def exchange_wechat_openid(settings, code: str) -> str:
     return openid
 
 
-async def exchange_wechat_phone(settings, code: str) -> str:
+async def exchange_wechat_phone(request: Request, code: str) -> str:
+    settings = request.app.state.settings
+    client = request.app.state.http_client
     try:
-        async with httpx.AsyncClient(timeout=settings.WECHAT_LOGIN_TIMEOUT_SECONDS) as client:
-            token_response = await client.get(
-                "https://api.weixin.qq.com/cgi-bin/token",
-                params={"grant_type": "client_credential", "appid": settings.WECHAT_APP_ID, "secret": settings.WECHAT_APP_SECRET},
-            )
-            token_response.raise_for_status()
-            token_payload = token_response.json()
-            access_token = token_payload.get("access_token") if isinstance(token_payload, dict) else None
-            if not access_token:
-                raise ValueError("missing WeChat access token")
+        rejected = None
+        for _ in range(2):
+            access_token = await _get_stable_access_token(settings, client, rejected_token=rejected)
             phone_response = await client.post(
                 "https://api.weixin.qq.com/wxa/business/getuserphonenumber",
+                timeout=settings.WECHAT_LOGIN_TIMEOUT_SECONDS,
                 params={"access_token": access_token},
                 json={"code": code},
             )
             phone_response.raise_for_status()
             phone_payload = phone_response.json()
-    except (httpx.HTTPError, ValueError) as exc:
+            if not isinstance(phone_payload, dict) or phone_payload.get("errcode") not in (40001, 40014, 42001):
+                break
+            rejected = access_token
+        else:
+            raise ValueError("WeChat rejected the application token")
+    except (httpx.HTTPError, ValueError, RuntimeError) as exc:
         raise ApiError(status.HTTP_502_BAD_GATEWAY, "wechat_phone_service_unavailable", "手机号服务暂时不可用，请稍后重试") from exc
     phone_info = phone_payload.get("phone_info") if isinstance(phone_payload, dict) else None
     phone = phone_info.get("purePhoneNumber") if isinstance(phone_info, dict) else None
@@ -198,7 +203,7 @@ async def register_by_email(
 
     user = User(
         email=email,
-        password_hash=hash_password(body.password),
+        password_hash=await asyncio.to_thread(hash_password, body.password),
         nickname=body.nickname or "小主人",
         memory_opt_in=True,
     )
@@ -226,16 +231,17 @@ async def login_by_email(
         raise ApiError(status.HTTP_422_UNPROCESSABLE_ENTITY, "missing_email", "请输入邮箱地址")
 
     user = await db.scalar(select(User).where(User.email == email))
-    if user is None or not verify_password(body.password, user.password_hash):
+    limiter = request.app.state.rate_limiter
+    limit = request.app.state.settings.LOGIN_FAILED_HOURLY_LIMIT
+    if user is not None:
+        await limiter.check(db, user.id, "login_failed", limit)
+    if user is None or not await asyncio.to_thread(verify_password, body.password, user.password_hash):
         if user is not None:
-            await request.app.state.rate_limiter.consume(
-                db,
-                user.id,
-                "login_failed",
-                request.app.state.settings.LOGIN_FAILED_HOURLY_LIMIT,
-            )
+            await limiter.consume(db, user.id, "login_failed", limit)
         raise ApiError(status.HTTP_401_UNAUTHORIZED, "invalid_credentials", "邮箱或密码错误，请核对后重试")
 
+    # Another attempt may have reached the limit while PBKDF2 was running.
+    await limiter.check(db, user.id, "login_failed", limit)
     tokens = await issue_token_pair(user, request, response, db)
     await db.commit()
     return tokens
@@ -254,7 +260,7 @@ async def login_by_wechat(
         "wechat_login_not_configured",
         "微信快捷登录暂未开放，请继续匿名使用或使用邮箱登录",
     )
-    openid = await exchange_wechat_openid(settings, body.code)
+    openid = await exchange_wechat_openid(request, body.code)
 
     user = await db.scalar(select(User).where(User.wechat_openid == openid))
     current_account = await optional_authenticated_user(request, db)
@@ -300,7 +306,7 @@ async def login_by_wechat_phone(
         "wechat_phone_login_not_configured",
         "手机号快捷登录暂未开放，请使用微信或邮箱登录",
     )
-    normalized_phone = await exchange_wechat_phone(settings, body.code)
+    normalized_phone = await exchange_wechat_phone(request, body.code)
 
     owner = await db.scalar(select(User).where(User.phone == normalized_phone))
     if owner is not None and owner.id != current_user.id:
@@ -328,7 +334,7 @@ async def bind_wechat_identity(
 ) -> IdentityStatusResponse:
     settings = request.app.state.settings
     require_wechat_configuration(settings, "wechat_login_not_configured", "微信绑定暂未开放")
-    openid = await exchange_wechat_openid(settings, body.code)
+    openid = await exchange_wechat_openid(request, body.code)
     owner = await db.scalar(select(User).where(User.wechat_openid == openid))
     if owner is not None and owner.id != current_user.id:
         raise ApiError(status.HTTP_409_CONFLICT, "wechat_owned_by_another_account", "这个微信已绑定其他账号，请先使用原账号登录")
@@ -348,7 +354,7 @@ async def bind_phone_identity(
 ) -> IdentityStatusResponse:
     settings = request.app.state.settings
     require_wechat_configuration(settings, "wechat_phone_login_not_configured", "手机号绑定暂未开放")
-    phone = await exchange_wechat_phone(settings, body.code)
+    phone = await exchange_wechat_phone(request, body.code)
     owner = await db.scalar(select(User).where(User.phone == phone))
     if owner is not None and owner.id != current_user.id:
         raise ApiError(status.HTTP_409_CONFLICT, "phone_owned_by_another_account", "这个手机号已绑定其他账号，请先使用原账号登录")
@@ -367,19 +373,31 @@ async def logout(
 ):
     authorization = request.headers.get("Authorization", "")
     bearer_token = authorization[7:] if authorization.lower().startswith("bearer ") else None
-    token = request.cookies.get("voonie_access") or bearer_token
+    access = bearer_token or request.cookies.get("voonie_access")
+    token = access or request.cookies.get("voonie_refresh")
     if token:
         try:
-            payload = decode_token(token, "access", request.app.state.settings)
-            user_id = payload.get("sub")
-            if user_id:
-                user = await db.get(User, user_id)
-                if user is not None:
-                    user.auth_version += 1
+            payload = decode_token(
+                token, "access" if access else "refresh", request.app.state.settings, for_logout=True,
+            )
+        except TokenValidationError:
+            payload = None
+        if payload:
+            user_id = payload["sub"]
+            valid_session = (User.id == user_id) & (User.auth_version == payload.get("ver", 0))
+            if not access:
+                # A rotated refresh cookie cannot revoke newer sessions.
+                valid_session &= select(RefreshToken.id).where(
+                    RefreshToken.user_id == user_id,
+                    RefreshToken.hashed_token == hash_refresh_token(token),
+                    RefreshToken.expires_at > datetime.now(timezone.utc),
+                ).exists()
+            revoked = await db.execute(
+                update(User).where(valid_session).values(auth_version=User.auth_version + 1)
+            )
+            if revoked.rowcount:
                 await db.execute(delete(RefreshToken).where(RefreshToken.user_id == user_id))
                 await db.commit()
-        except Exception:
-            pass
 
     response.delete_cookie("voonie_access", path="/")
     response.delete_cookie("voonie_refresh", path=f"{request.app.state.settings.API_PREFIX}/auth")

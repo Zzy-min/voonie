@@ -1,7 +1,8 @@
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from voonie.backend.app.core.exceptions import ApiError
@@ -20,6 +21,16 @@ class RateLimiter:
             headers={"Retry-After": str(retry_after)},
         )
 
+    async def check(self, db: AsyncSession, user_id: str, scope: str, limit: int) -> None:
+        now = datetime.now(timezone.utc)
+        count = await db.scalar(select(RateLimitCounter.count).where(
+            RateLimitCounter.user_id == user_id,
+            RateLimitCounter.scope == scope,
+            RateLimitCounter.window_start == now.replace(minute=0, second=0, microsecond=0),
+        ))
+        if (count or 0) >= limit:
+            raise self._limit_error(now)
+
     async def consume(
         self, db: AsyncSession, user_id: str, scope: str, limit: int, *, commit: bool = True
     ) -> None:
@@ -27,42 +38,18 @@ class RateLimiter:
             raise self._limit_error(datetime.now(timezone.utc))
         now = datetime.now(timezone.utc)
         window_start = now.replace(minute=0, second=0, microsecond=0)
-        changed = await db.execute(
-            update(RateLimitCounter)
-            .where(
-                RateLimitCounter.user_id == user_id,
-                RateLimitCounter.scope == scope,
-                RateLimitCounter.window_start == window_start,
-                RateLimitCounter.count < limit,
-            )
-            .values(count=RateLimitCounter.count + 1)
-        )
-        if changed.rowcount == 1:
-            await (db.commit() if commit else db.flush())
-            return
-        counter = RateLimitCounter(
-            user_id=user_id,
-            scope=scope,
-            window_start=window_start,
-            count=1,
-        )
-        db.add(counter)
-        try:
-            await (db.commit() if commit else db.flush())
-            return
-        except IntegrityError:
-            await db.rollback()
-        changed = await db.execute(
-            update(RateLimitCounter)
-            .where(
-                RateLimitCounter.user_id == user_id,
-                RateLimitCounter.scope == scope,
-                RateLimitCounter.window_start == window_start,
-                RateLimitCounter.count < limit,
-            )
-            .values(count=RateLimitCounter.count + 1)
-        )
-        if changed.rowcount != 1:
-            await db.rollback()
+        # A rejected increment must leave the caller's transaction intact.
+        insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else pg_insert
+        statement = insert(RateLimitCounter).values(
+            user_id=user_id, scope=scope, window_start=window_start, count=1,
+        ).on_conflict_do_update(
+            index_elements=["user_id", "scope", "window_start"],
+            set_={"count": RateLimitCounter.count + 1},
+            where=RateLimitCounter.count < limit,
+        ).returning(RateLimitCounter.count)
+        if await db.scalar(statement) is None:
             raise self._limit_error(now)
-        await (db.commit() if commit else db.flush())
+        if commit:
+            await db.commit()
+        else:
+            await db.flush()

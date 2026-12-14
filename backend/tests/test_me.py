@@ -4,9 +4,10 @@ import uuid
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from voonie.backend.app.core.config import Settings
-from voonie.backend.app.db.models import Base
+from voonie.backend.app.db.models import Base, User
 from voonie.backend.app.main import create_app
 
 
@@ -53,3 +54,29 @@ def test_preferences_export_and_delete(me_client):
     deleted = me_client.delete("/api/v1/me/data", headers=headers)
     assert deleted.status_code == 204
     assert me_client.get("/api/v1/me/preferences", headers=headers).status_code == 401
+
+
+def test_delete_retains_guest_quota_and_purges_legacy_fts(me_client):
+    device = "me-device-quota"
+    headers = auth_headers(me_client, device)
+    uid = me_client.get("/api/v1/auth/me", headers=headers).json()["id"]
+
+    async def seed():
+        async with me_client.app.state.db_session_factory() as db:
+            user = await db.get(User, uid)
+            user.guest_generated_count = 2
+            await db.execute(text("CREATE VIRTUAL TABLE diary_search_fts USING fts5(user_id UNINDEXED, token_text)"))
+            await db.execute(text("INSERT INTO diary_search_fts VALUES (:uid, 'private'), ('other', 'keep')"), {"uid": uid})
+            await db.commit()
+
+    async def check_index():
+        async with me_client.app.state.db_session_factory() as db:
+            assert (await db.scalars(text("SELECT user_id FROM diary_search_fts"))).all() == ["other"]
+
+    asyncio.run(seed())
+    assert me_client.delete("/api/v1/me/data", headers=headers).status_code == 204
+    asyncio.run(check_index())
+    new_headers = auth_headers(me_client, device)
+    account = me_client.get("/api/v1/auth/me", headers=new_headers).json()
+    assert account["id"] != uid
+    assert account["guest_generations_remaining"] == 0

@@ -49,7 +49,7 @@
         show-confirm-bar="false"
         adjust-position
         cursor-spacing="24"
-        disabled="{{isRecording || isUploading || textSubmitting}}"
+        disabled="{{isRecording || isUploading || textSubmitting || quickSaving}}"
         bindinput="onDraftTextInput"
       />
     </view>

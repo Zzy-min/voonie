@@ -48,6 +48,20 @@ def test_text_entry_appears_in_diaries_and_supports_get_edit_delete(tmp_path):
         assert edited.status_code == 200
         assert edited.json()["organized_diary"] == "今晚的风真的很舒服。"
 
+        assert edited.json()["edit_version"] == 1
+        for stale_version in (0, 999):
+            stale = client.patch(
+                f"/api/v1/diaries/{note_id}", headers=headers,
+                json={"title": "旧标题", "content": "不能覆盖", "expected_version": stale_version},
+            )
+            assert stale.status_code == 409
+        detail = client.get(f"/api/v1/diaries/{note_id}", headers=headers).json()
+        listed = client.get("/api/v1/diaries?limit=1", headers=headers).json()[0]
+        for item in (detail, listed):
+            assert item["title"] == "夜风"
+            assert item["organized_diary"] == "今晚的风真的很舒服。"
+            assert item["edit_version"] == 1
+
         deleted = client.delete(f"/api/v1/diaries/{note_id}", headers=headers)
         assert deleted.status_code == 204
         assert client.get(f"/api/v1/diaries/{note_id}", headers=headers).status_code == 404

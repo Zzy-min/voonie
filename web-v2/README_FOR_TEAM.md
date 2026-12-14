@@ -27,8 +27,8 @@ npm run dev
 
 - `app/page.tsx`：页面结构、交互和假数据
 - `app/globals.css`：全部页面样式
-- `public/voonie-mascot-poses.png`：小狗九宫格动作图
-- `public/voonie-sleep.png`：完整透明背景的睡觉姿势
+- `public/voonie-mascot-poses-v2.png`：小狗九宫格动作图
+- `public/pet/sleep.png`：完整透明背景的睡觉姿势
 - `package.json`：项目依赖和运行命令
 
 ## 后端接入位置

@@ -21,7 +21,7 @@ Page({
     statusBarHeight: 20,
     navBarHeight: 44,
     navRightPadding: 96,
-    characters: [] as Array<CharacterItem & { cover: string; initial: string; references: Array<CharacterItem["references"][number] & { url: string; imageFailed?: boolean }> }>,
+    characters: [] as Array<Omit<CharacterItem, "references"> & { cover: string; initial: string; references: Array<CharacterItem["references"][number] & { url: string; imageFailed?: boolean }> }>,
     activeId: "",
     loading: true,
     loadError: false,

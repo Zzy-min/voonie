@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timezone
 from pathlib import Path
 import time
 import uuid
@@ -8,8 +9,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from voonie.backend.app.core.config import Settings
-from voonie.backend.app.db.models import Base, User
+from voonie.backend.app.core.exceptions import ApiError
+from voonie.backend.app.db.models import Base, DiaryEntry, User
 from voonie.backend.app.main import create_app
+from voonie.backend.app.services.wechat_subscribe import clear_token_cache
 
 
 @pytest.fixture
@@ -197,7 +200,7 @@ def test_logout_revokes_previously_issued_access_token(auth_client):
     assert reused.json()["error"]["code"] == "invalid_token"
 
 
-def test_repeated_failed_logins_are_rate_limited_without_blocking_correct_password(auth_client):
+def test_login_limit_applies_before_password_verification(auth_client, monkeypatch):
     auth_client.app.state.settings.LOGIN_FAILED_HOURLY_LIMIT = 2
     registration = auth_client.post("/api/v1/auth/register", json={
         "email": "rate-limit@example.com",
@@ -216,6 +219,7 @@ def test_repeated_failed_logins_are_rate_limited_without_blocking_correct_passwo
     third = auth_client.post("/api/v1/auth/login", json={
         "email": "rate-limit@example.com", "password": "wrong-password",
     })
+    monkeypatch.setattr("voonie.backend.app.api.routers.auth.verify_password", lambda *_: pytest.fail("blocked"))
     correct = auth_client.post("/api/v1/auth/login", json={
         "email": "rate-limit@example.com", "password": "correct-password",
     })
@@ -223,7 +227,8 @@ def test_repeated_failed_logins_are_rate_limited_without_blocking_correct_passwo
     assert first.status_code == 401
     assert second.status_code == 401
     assert third.status_code == 429
-    assert correct.status_code == 200
+    assert correct.status_code == 429
+    assert int(correct.headers["Retry-After"]) > 0
 
 
 def test_registration_normalizes_email_hashes_password_and_rejects_duplicates(auth_client):
@@ -303,7 +308,7 @@ def test_wechat_login_binds_verified_anonymous_user(auth_client, monkeypatch):
         def json(self):
             return {"openid": "wx-openid-001", "session_key": "must-not-leak"}
 
-    async def fake_get(self, url, *, params):
+    async def fake_get(self, url, *, params, timeout):
         assert url == "https://api.weixin.qq.com/sns/jscode2session"
         assert params["js_code"] == "temporary-code"
         return FakeResponse()
@@ -338,7 +343,7 @@ def test_wechat_login_rejects_invalid_exchange_response(auth_client, monkeypatch
         def json(self):
             return {"errcode": 40029, "errmsg": "invalid code"}
 
-    async def fake_get(self, url, *, params):
+    async def fake_get(self, url, *, params, timeout):
         return FakeResponse()
 
     monkeypatch.setattr("httpx.AsyncClient.get", fake_get)
@@ -348,7 +353,8 @@ def test_wechat_login_rejects_invalid_exchange_response(auth_client, monkeypatch
     assert response.json()["error"]["code"] == "invalid_wechat_code"
 
 
-def test_wechat_phone_login_binds_verified_anonymous_user(auth_client, monkeypatch):
+@pytest.mark.parametrize("expired", [False, True])
+def test_wechat_phone_login_binds_verified_anonymous_user(auth_client, monkeypatch, expired):
     registered = register_device(auth_client, "phone-bind-device-001")
     auth_client.app.state.settings.WECHAT_APP_ID = "test-app-id"
     auth_client.app.state.settings.WECHAT_APP_SECRET = "test-app-secret"
@@ -360,6 +366,9 @@ def test_wechat_phone_login_binds_verified_anonymous_user(auth_client, monkeypat
             await session.commit()
 
     asyncio.run(bind_wechat_first())
+
+    clear_token_cache()
+    token_requests = []
 
     class FakeTokenResponse:
         def raise_for_status(self):
@@ -373,6 +382,8 @@ def test_wechat_phone_login_binds_verified_anonymous_user(auth_client, monkeypat
             return None
 
         def json(self):
+            if expired and len(token_requests) == 1:
+                return {"errcode": 42001}
             return {
                 "errcode": 0,
                 "phone_info": {
@@ -382,18 +393,17 @@ def test_wechat_phone_login_binds_verified_anonymous_user(auth_client, monkeypat
                 },
             }
 
-    async def fake_get(self, url, *, params):
-        assert url == "https://api.weixin.qq.com/cgi-bin/token"
-        assert params["appid"] == "test-app-id"
-        return FakeTokenResponse()
-
-    async def fake_post(self, url, *, params, json):
+    async def fake_post(self, url, *, json, timeout, params=None):
+        assert self is auth_client.app.state.http_client
+        if url == "https://api.weixin.qq.com/cgi-bin/stable_token":
+            assert json["appid"] == "test-app-id"
+            token_requests.append(json["force_refresh"])
+            return FakeTokenResponse()
         assert url == "https://api.weixin.qq.com/wxa/business/getuserphonenumber"
         assert params["access_token"] == "wechat-server-access-token"
         assert json == {"code": "phone-code"}
         return FakePhoneResponse()
 
-    monkeypatch.setattr("httpx.AsyncClient.get", fake_get)
     monkeypatch.setattr("httpx.AsyncClient.post", fake_post)
     response = auth_client.post(
         "/api/v1/auth/wechat-phone",
@@ -405,6 +415,15 @@ def test_wechat_phone_login_binds_verified_anonymous_user(auth_client, monkeypat
     assert response.json()["user_id"] == registered["user_id"]
     assert response.json()["phone"] == "13800138000"
     assert "wechat-server-access-token" not in response.text
+
+    again = auth_client.post(
+        "/api/v1/auth/wechat-phone",
+        headers={"Authorization": f"Bearer {registered['access_token']}"},
+        json={"code": "phone-code"},
+    )
+    assert again.status_code == 200
+    assert token_requests == ([False, True] if expired else [False])
+    clear_token_cache()
 
     async def stored_phone():
         async with auth_client.app.state.db_session_factory() as session:
@@ -437,13 +456,11 @@ def test_wechat_phone_login_rejects_invalid_code(auth_client, monkeypatch):
         def json(self):
             return self.payload
 
-    async def fake_get(self, url, *, params):
-        return FakeResponse({"access_token": "wechat-server-access-token"})
-
-    async def fake_post(self, url, *, params, json):
+    async def fake_post(self, url, *, json, timeout, params=None):
+        if url.endswith("/stable_token"):
+            return FakeResponse({"access_token": "wechat-server-access-token"})
         return FakeResponse({"errcode": 40029, "errmsg": "invalid code"})
 
-    monkeypatch.setattr("httpx.AsyncClient.get", fake_get)
     monkeypatch.setattr("httpx.AsyncClient.post", fake_post)
     response = auth_client.post(
         "/api/v1/auth/wechat-phone",
@@ -472,7 +489,7 @@ def test_identity_status_and_bind_wechat_keep_current_account(auth_client, monke
         def json(self):
             return {"openid": "bind-openid-001"}
 
-    async def fake_get(self, url, *, params):
+    async def fake_get(self, url, *, params, timeout):
         return FakeResponse()
 
     monkeypatch.setattr("httpx.AsyncClient.get", fake_get)
@@ -515,7 +532,7 @@ def test_bind_wechat_rejects_identity_owned_by_another_account(auth_client, monk
         def json(self):
             return {"openid": "already-owned-openid"}
 
-    async def fake_get(self, url, *, params):
+    async def fake_get(self, url, *, params, timeout):
         return FakeResponse()
 
     monkeypatch.setattr("httpx.AsyncClient.get", fake_get)
@@ -537,3 +554,52 @@ def test_legacy_wechat_environment_names_remain_supported(monkeypatch):
 
     assert settings.WECHAT_APP_ID == "legacy-mini-app-id"
     assert settings.WECHAT_APP_SECRET == "legacy-mini-secret"
+
+
+@pytest.mark.parametrize("use_access", [True, False])
+def test_logout_after_access_expiry_revokes_refresh_token(auth_client, use_access):
+    auth_client.app.state.settings.ACCESS_TOKEN_MINUTES = -1
+    tokens = register_device(auth_client, "expired-logout-device")
+    if use_access:
+        auth_client.cookies.clear()
+        headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+        assert auth_client.get("/api/v1/auth/me", headers=headers).status_code == 401
+    else:
+        headers = {}
+        assert "voonie_access" not in auth_client.cookies
+        assert "voonie_refresh" in auth_client.cookies
+    assert auth_client.post("/api/v1/auth/logout", headers=headers).status_code == 200
+    refresh = auth_client.post("/api/v1/auth/refresh", json={"refresh_token": tokens["refresh_token"]})
+    assert refresh.status_code == 401
+
+
+def test_logout_replay_does_not_revoke_new_session(auth_client):
+    tokens = register_device(auth_client, "replay-device")
+    headers = {"Authorization": f"Bearer {tokens['access_token']}"}
+    assert auth_client.post("/api/v1/auth/logout", headers=headers).status_code == 200
+    new_tokens = register_device(auth_client, "replay-device")
+    assert auth_client.post("/api/v1/auth/logout", headers=headers).status_code == 200
+    refresh = auth_client.post("/api/v1/auth/refresh", json={"refresh_token": new_tokens["refresh_token"]})
+    assert refresh.status_code == 200
+
+
+def test_limiter_rejection_does_not_rollback_pending_entry(auth_client):
+    uid = register_device(auth_client, "rate-limit-device")["user_id"]
+    limiter = auth_client.app.state.rate_limiter
+
+    async def verify():
+        async with auth_client.app.state.db_session_factory() as db:
+            await limiter.consume(db, uid, "test", 1)
+            entry = DiaryEntry(user_id=uid, local_id="pending", entry_date=datetime.now(timezone.utc),
+                               input_type="text", redacted_text="keep this")
+            db.add(entry)
+            await db.flush()
+            entry_id = entry.id
+            with pytest.raises(ApiError) as exc:
+                await limiter.consume(db, uid, "test", 1, commit=False)
+            assert exc.value.status_code == 429
+            await db.commit()
+        async with auth_client.app.state.db_session_factory() as db:
+            assert await db.get(DiaryEntry, entry_id) is not None
+
+    asyncio.run(verify())

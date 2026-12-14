@@ -103,23 +103,30 @@ Page({
   bookRevision: 0,
   stopDiaryUpdates: null as null | (() => void),
   onUnload() { this.bookRevision += 1; this.stopDiaryUpdates?.(); },
-  async renderBooks(diaries: DiaryItem[]) {
-    const version = ++this.bookRevision, scope = getSessionScope();
+  async renderBooks(diaries: DiaryItem[], offset = 0) {
+    const version = offset ? this.bookRevision : ++this.bookRevision, scope = getSessionScope();
     const books = diaries.map((d) => ({ id: d.id, title: d.title || "未命名手帐", mood: d.mood || "开心", image: "", date: d.date_label || (d.created_at || "").slice(0, 10) }));
-    this.setData({ books, empty: books.length === 0, failed: false, loading: false });
+    if (offset) {
+      const patch: Record<string, typeof books[number]> = {};
+      books.forEach((book, i) => { patch[`books[${offset + i}]`] = book; });
+      this.setData(patch);
+    } else {
+      this.setData({ books, empty: books.length === 0, failed: false, loading: false });
+    }
     diaries.forEach(async (diary, index) => {
       if (!diary.panels?.[0]?.image_url) return;
       try {
         const image = await authenticatedMediaUrl(thumbnailUrl(diary.panels[0].image_url));
-        if (version === this.bookRevision && scope === getSessionScope()) this.setData({ [`books[${index}].image`]: image });
+        if (version === this.bookRevision && scope === getSessionScope()) this.setData({ [`books[${offset + index}].image`]: image });
       } catch { /* Keep the title and date visible. */ }
     });
   },
 
   async onLoadMore() {
-    if (this.visibleCount >= this.displayedDiaries.length) return;
+    if (this.data.loading || this.visibleCount >= this.displayedDiaries.length || (this.bookScope && this.bookScope !== getSessionScope())) return;
+    const offset = this.visibleCount;
     this.visibleCount = Math.min(this.visibleCount + 20, this.displayedDiaries.length);
-    await this.renderBooks(this.displayedDiaries.slice(0, this.visibleCount));
+    await this.renderBooks(this.displayedDiaries.slice(offset, this.visibleCount), offset);
   },
 
   onRetry() {

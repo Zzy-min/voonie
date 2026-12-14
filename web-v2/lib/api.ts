@@ -2,7 +2,7 @@ const DEVICE_KEY = "voonie-device-id";
 const DEVICE_SECRET_KEY = "voonie-device-secret";
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 let sessionReady = false;
-let sessionPromise: Promise<void> | null = null;
+let sessionPromise: Promise<UserProfile | null> | null = null;
 let refreshPromise: Promise<boolean> | null = null;
 
 function apiPath(path: string) {
@@ -122,6 +122,7 @@ async function refreshSession() {
         body: JSON.stringify({}),
       });
       if (!response.ok) {
+        if (response.status !== 401) throw await parseError(response);
         sessionReady = false;
         return false;
       }
@@ -145,20 +146,15 @@ export interface UserProfile {
 }
 
 export async function getCurrentUser(): Promise<UserProfile | null> {
-  try {
-    const response = await fetch(apiPath("/api/v1/auth/me"), {
-      method: "GET",
-      credentials: "include",
-    });
-    if (response.ok) {
-      const data = await response.json();
-      sessionReady = true;
-      return data;
-    }
-    return null;
-  } catch {
+  const response = await request("/api/v1/auth/me");
+  if (response.status === 401) {
+    sessionReady = false;
     return null;
   }
+  if (!response.ok) throw await parseError(response);
+  const user: UserProfile = await response.json();
+  sessionReady = true;
+  return user;
 }
 
 export async function registerWithEmail(params: {
@@ -226,15 +222,12 @@ export async function logoutUser(): Promise<void> {
 }
 
 export async function ensureSession() {
-  if (sessionReady) return;
+  if (sessionReady) return null;
   if (!sessionPromise) {
     sessionPromise = (async () => {
       // 1. First try existing cookie session
       const user = await getCurrentUser();
-      if (user) {
-        sessionReady = true;
-        return;
-      }
+      if (user) return user;
 
       // 2. Fallback to device guest session
       let currentDeviceId = deviceId();
@@ -276,6 +269,7 @@ export async function ensureSession() {
         localStorage.setItem(DEVICE_SECRET_KEY, data.device_secret);
       }
       sessionReady = true;
+      return null;
     })().finally(() => {
       sessionPromise = null;
     });
@@ -476,18 +470,54 @@ export async function getJob(jobId: string, signal?: AbortSignal) {
   return apiJson<JobStatus>(`/api/v1/jobs/${jobId}`, { signal });
 }
 
-function abortableDelay(milliseconds: number, signal?: AbortSignal) {
+function abortableDelay(milliseconds: number, signal: AbortSignal) {
+  signal.throwIfAborted();
   return new Promise<void>((resolve, reject) => {
-    const timer = window.setTimeout(resolve, milliseconds);
-    signal?.addEventListener(
-      "abort",
-      () => {
-        window.clearTimeout(timer);
-        reject(new DOMException("Aborted", "AbortError"));
-      },
-      { once: true },
-    );
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, milliseconds);
+    function abort() {
+      clearTimeout(timer);
+      reject(signal.reason);
+    }
+    signal.addEventListener("abort", abort, { once: true });
   });
+}
+
+const terminal = (job: JobStatus) => ["done", "failed", "cancelled"].includes(job.status);
+
+// The jobs endpoint sends named stage events, each with one JSON data line.
+async function* jobEvents(jobId: string, signal: AbortSignal) {
+  const response = await request(`/api/v1/jobs/${jobId}/events`, {
+    headers: { Accept: "text/event-stream" },
+    signal,
+  });
+  if (!response.ok || !response.headers.get("content-type")?.startsWith("text/event-stream")) {
+    await response.body?.cancel();
+    return;
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return;
+  const decoder = new TextDecoder();
+  let pending = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      pending += decoder.decode(value, { stream: true });
+      const lines = pending.split("\n");
+      pending = lines.pop()!;
+      for (const line of lines) {
+        if (!line.startsWith("data:")) continue;
+        const job: JobStatus = JSON.parse(line.slice(5));
+        if (job.job_id !== jobId || typeof job.status !== "string") return;
+        yield job;
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
 }
 
 export async function waitForJob(
@@ -495,15 +525,39 @@ export async function waitForJob(
   onProgress?: (job: JobStatus) => void,
   signal?: AbortSignal,
 ) {
-  const started = Date.now();
-  while (Date.now() - started < 180000) {
+  const timeout = AbortSignal.timeout(180000);
+  const active = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  try {
+    active.throwIfAborted();
+    await ensureSession();
+    const events = jobEvents(jobId, active);
+    try {
+      while (true) {
+        const event = await events.next().catch(() => null);
+        if (!event || event.done) break; // Unsupported SSE or stream disconnected.
+        onProgress?.(event.value);
+        if (terminal(event.value)) return event.value;
+      }
+    } finally {
+      await events.return(undefined);
+    }
+    while (true) {
+      active.throwIfAborted();
+      const job = await getJob(jobId, active);
+      onProgress?.(job);
+      if (terminal(job)) return job;
+      await abortableDelay(800, active);
+    }
+  } catch (error) {
     signal?.throwIfAborted();
-    const job = await getJob(jobId, signal);
-    onProgress?.(job);
-    if (["done", "failed", "cancelled"].includes(job.status)) return job;
-    await abortableDelay(800, signal);
+    if (timeout.aborted) throw new ApiError(504, "job_timeout", "生成超时，请稍后重试");
+    throw error;
   }
-  throw new ApiError(504, "job_timeout", "生成超时，请稍后重试");
+}
+
+export async function deleteStory(jobId?: string, entryId?: string) {
+  if (jobId) return deleteDiary(jobId);
+  if (entryId) return deleteEntry(entryId);
 }
 
 export async function listDiaries() {

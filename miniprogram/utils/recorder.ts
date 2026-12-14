@@ -114,35 +114,37 @@ export class VoonieRecorder {
     this.cancelPendingStart = false;
     this.pendingCallbacks = this.callbacks;
     const privacyOk = await ensurePrivacyAuthorized();
+    if (this.cancelPendingStart) { this.isStarting = false; return; }
     if (!privacyOk) {
       this.isStarting = false;
       this.pendingCallbacks = null;
       throw new Error("permission_denied");
     }
     // 检查麦克风权限
-    return new Promise((resolve, reject) => {
-      wx.authorize({
-        scope: "scope.record",
-        success: () => {
-          this.duration = 0;
-          this.recorderManager.start({
-            duration: 600000, // 最长 10 分钟
-            sampleRate: 16000,
-            numberOfChannels: 1,
-            encodeBitRate: 48000,
-            // RecorderManager 不接受 m4a 作为输入格式；aac 在 Android/iOS
-            // 均受支持。AAC 不提供可直接按 PCM 解析的实时帧，因此不传 frameSize。
-            format: "aac",
-          });
-          resolve();
-        },
-        fail: () => {
-          this.isStarting = false;
-          this.pendingCallbacks = null;
-          reject(new Error("permission_denied"));
-        },
+    try {
+      await new Promise<void>((resolve, reject) => {
+        wx.authorize({
+          scope: "scope.record",
+          success: () => resolve(),
+          fail: () => reject(new Error("permission_denied")),
+        });
       });
-    });
+      if (this.cancelPendingStart) { this.isStarting = false; return; }
+      this.duration = 0;
+      this.recorderManager.start({
+        duration: 600000, // 最长 10 分钟
+        sampleRate: 16000,
+        numberOfChannels: 1,
+        encodeBitRate: 48000,
+        // RecorderManager 不接受 m4a 作为输入格式；aac 在 Android/iOS
+        // 均受支持。AAC 不提供可直接按 PCM 解析的实时帧，因此不传 frameSize。
+        format: "aac",
+      });
+    } catch (error) {
+      this.isStarting = false;
+      this.pendingCallbacks = null;
+      if (!this.cancelPendingStart) throw error;
+    }
   }
 
   public pause() {
@@ -161,6 +163,7 @@ export class VoonieRecorder {
     if (this.isStopping) return;
     if (this.isStarting) {
       this.cancelPendingStart = true;
+      this.pendingCallbacks = null;
     }
     if (this.isRecording) {
       this.isStopping = true;
