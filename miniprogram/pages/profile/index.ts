@@ -1,5 +1,12 @@
 // pages/profile/index.ts
-import { diaryDraftKey, getAccessToken, getCurrentUser, getPreferences, logoutUser, listDiaries, updatePreferences, getSessionScope, getSavedUser } from "../../utils/api";
+import { diaryDraftKey, getAccessToken, getActiveCharacterId, getCurrentUser, getPreferences, logoutUser, listDiaries, setActiveCharacterId, updatePreferences, getSessionScope, getSavedUser } from "../../utils/api";
+import { OFFICIAL_CHARACTERS } from "../../utils/officialCharacters";
+const CHARACTER_PREVIEW_LIST = OFFICIAL_CHARACTERS.map((item) => ({
+  id: `official:${item.id}`,
+  name: item.name,
+  avatar: item.avatar,
+  tag: item.tagline,
+}));
 import { getNavInfo } from "../../utils/nav";
 import { COMMUNITY_ENABLED } from "../../utils/featureFlags";
 import { enableHomeShareMenu, homeShareHandlers } from "../../utils/homeShare";
@@ -22,6 +29,8 @@ Page({
     voiceDays: 0,
     memoryOptIn: true,
     diaryNotifyEnabled: true,
+    activeCharacterId: "official:xia",
+    characterPreviewList: CHARACTER_PREVIEW_LIST,
     loggedIn: false,
   },
 
@@ -33,6 +42,7 @@ Page({
       navBarHeight: nav.navBarHeight,
       navRightPadding: nav.navRightPadding,
       diaryNotifyEnabled: isDiaryReadyNotifyEnabled(),
+      activeCharacterId: (typeof getActiveCharacterId === "function" ? getActiveCharacterId() : "") || "official:xia",
     });
     this.loadUserData();
   },
@@ -46,7 +56,10 @@ Page({
     if (tab && typeof tab.setSelected === "function") {
       tab.setSelected(3);
     }
-    this.setData({ diaryNotifyEnabled: isDiaryReadyNotifyEnabled() });
+    this.setData({
+      diaryNotifyEnabled: isDiaryReadyNotifyEnabled(),
+      activeCharacterId: (typeof getActiveCharacterId === "function" ? getActiveCharacterId() : "") || "official:xia",
+    });
     this.loadUserData();
   },
 
@@ -229,6 +242,18 @@ Page({
 
   onNavCharacters() {
     wx.navigateTo({ url: "/pages/characters/index" });
+  },
+
+  onQuickSelectCharacter(e: WechatMiniprogram.BaseEvent) {
+    const id = String(e?.currentTarget?.dataset?.id || "");
+    if (!id) return;
+    if (typeof setActiveCharacterId === "function") setActiveCharacterId(id);
+    this.setData({ activeCharacterId: id });
+    const found = CHARACTER_PREVIEW_LIST.find((item) => item.id === id);
+    wx.showToast({
+      title: found ? `已切换主角为 ${found.name}` : "已切换主角",
+      icon: "none",
+    });
   },
 
   async onToggleDiaryNotify(e: WechatMiniprogram.SwitchChange) {

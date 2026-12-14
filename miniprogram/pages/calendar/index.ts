@@ -1,7 +1,7 @@
 // pages/calendar/index.ts - 回忆日历（日记子页）
 // Q&A-FIX(P1)：真实年月网格 + hasDiary/当日卡片全部来自 listDiaries 聚合，禁止硬编码日期。
 // 顶部返回回到手帐根页；点日期进该日对应日记。
-import { authenticatedMediaUrl, getAccessToken, getSavedUser, listDiaries, DiaryItem, getSessionScope, subscribeDiaryUpdates } from "../../utils/api";
+import { authenticatedMediaUrl, thumbnailUrl, getAccessToken, getSavedUser, listDiaries, DiaryItem, getSessionScope, subscribeDiaryUpdates } from "../../utils/api";
 import type { IAppOption } from "../../app";
 
 interface CalendarDay {
@@ -11,6 +11,7 @@ interface CalendarDay {
   isCurrentMonth: boolean;
   isSelected: boolean;
   hasDiary: boolean;
+  cover?: string;
 }
 
 interface DayMemory {
@@ -63,6 +64,8 @@ Page({
   _initedOnce: false as boolean,
   fetchRevision: 0,
   renderRevision: 0,
+  thumbRevision: 0,
+  thumbTimer: null as ReturnType<typeof setTimeout> | null,
   diariesScope: getSessionScope(),
   stateTimer: null as ReturnType<typeof setTimeout> | null,
   pendingState: null as Record<string, number> | null,
@@ -190,8 +193,8 @@ Page({
       this.setData({ loading: false, failed: true, dayMemories: [] });
     }
   },
-  onHide() { this.renderRevision += 1; this.flushState(); },
-  onUnload() { this.fetchRevision += 1; this.renderRevision += 1; this.stopUpdates?.(); this.flushState(); },
+  onHide() { this.renderRevision += 1; if (this.thumbTimer !== null) { clearTimeout(this.thumbTimer); this.thumbTimer = null; } this.flushState(); },
+  onUnload() { this.fetchRevision += 1; this.renderRevision += 1; this.thumbRevision += 1; if (this.thumbTimer !== null) { clearTimeout(this.thumbTimer); this.thumbTimer = null; } this.stopUpdates?.(); this.flushState(); },
 
   // 优先使用用户记录时提交的业务日期和时区；旧数据才回退 created_at。
   diaryDateKey(d: DiaryItem): string {
@@ -253,6 +256,7 @@ Page({
         isCurrentMonth: true,
         isSelected: d === selectedDate,
         hasDiary: diaries.length > 0,
+        cover: "",
       });
     }
 
@@ -273,8 +277,47 @@ Page({
     const monthPrefix = `${year}-${pad(month)}-`;
     const currentMonthDiaries = Object.keys(this.diariesByDate).filter((key) => key.startsWith(monthPrefix)).length;
     const view = { ...patch, calendarDays: cells, loading: false, currentMonthDiaries };
-    if (publish) this.setData(view);
+    if (publish) {
+      this.setData(view, () => {
+        if (this.thumbTimer !== null) clearTimeout(this.thumbTimer);
+        this.thumbTimer = setTimeout(() => {
+          this.thumbTimer = null;
+          this.loadCalendarThumbnails(cells, year, month);
+        }, 0);
+      });
+    }
     return view;
+  },
+
+  loadCalendarThumbnails(cells: CalendarDay[], year: number, month: number) {
+    if (typeof thumbnailUrl !== "function" || !getAccessToken()) return;
+    const scope = getSessionScope();
+    const rev = ++this.thumbRevision;
+    cells.forEach(async (cell, idx) => {
+      if (!cell.isCurrentMonth || !cell.hasDiary) return;
+      const key = `${year}-${pad(month)}-${pad(cell.day)}`;
+      const diaries = this.diariesByDate[key] || [];
+      const diaryWithPanel = diaries.find((d) => d?.panels?.[0]?.image_url);
+      const source = diaryWithPanel?.panels?.[0]?.image_url;
+      if (!source) return;
+      try {
+        const thumb = await authenticatedMediaUrl(thumbnailUrl(source));
+        if (
+          !thumb
+          || rev !== this.thumbRevision
+          || scope !== getSessionScope()
+          || !getAccessToken()
+          || this.data.year !== year
+          || this.data.month !== month
+          || this.data.calendarDays[idx]?.id !== cell.id
+        ) {
+          return;
+        }
+        this.setData({ [`calendarDays[${idx}].cover`]: thumb });
+      } catch {
+        // Keep date number visible when thumbnail fails.
+      }
+    });
   },
 
   // 渲染当前选中日期对应的回忆卡
@@ -384,7 +427,13 @@ Page({
     // 保持选中到 1 号附近合理范围
     const daysInMonth = new Date(year, month, 0).getDate();
     const selectedDate = Math.min(this.data.selectedDate, daysInMonth);
-    this.renderTodayMemories(this.generateCalendar({ year, month, selectedDate }, false));
+    const cal = this.generateCalendar({ year, month, selectedDate }, false);
+    this.renderTodayMemories(cal);
+    if (this.thumbTimer !== null) clearTimeout(this.thumbTimer);
+    this.thumbTimer = setTimeout(() => {
+      this.thumbTimer = null;
+      this.loadCalendarThumbnails(cal.calendarDays, year, month);
+    }, 0);
     this.persistState({ year, month, selectedDate });
   },
 
@@ -493,5 +542,9 @@ Page({
         wx.switchTab({ url: "/pages/diary-home/index" });
       },
     });
+  },
+
+  onOpenBookshelf() {
+    wx.redirectTo({ url: "/pages/bookshelf/index" });
   },
 });

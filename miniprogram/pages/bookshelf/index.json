@@ -1,4 +1,5 @@
 {
   "navigationBarTitleText": "我的书架",
+  "navigationBarTextStyle": "black",
   "navigationStyle": "custom"
 }

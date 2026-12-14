@@ -3,12 +3,22 @@ Component({
   data: {
     selected: 0,
     hidden: false,
+    isIOS: false,
   },
 
   attached() {
     const app = getApp();
     const t = app && app.globalData ? (app.globalData.activeTab != null ? app.globalData.activeTab : 0) : 0;
-    this.setData({ selected: t });
+    let isIOS = false;
+    try {
+      const device = typeof (wx as any).getDeviceInfo === "function"
+        ? (wx as any).getDeviceInfo()
+        : (typeof wx.getSystemInfoSync === "function" ? wx.getSystemInfoSync() : {});
+      isIOS = String(device?.platform || "").toLowerCase() === "ios";
+    } catch {
+      isIOS = false;
+    }
+    this.setData({ selected: t, isIOS });
   },
 
   methods: {

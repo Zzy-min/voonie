@@ -1,5 +1,5 @@
 <!-- custom-tab-bar/index.wxml -->
-<view wx:if="{{!hidden}}" class="tab-bar-container">
+<view wx:if="{{!hidden}}" class="tab-bar-container {{isIOS ? 'glass-ios' : ''}}">
   <view class="tab-bar">
     <!-- 1. 首页 -->
     <view class="tab-item {{selected === 0 ? 'active' : ''}}" data-index="0" data-path="/pages/index/index" bindtap="switchTab">

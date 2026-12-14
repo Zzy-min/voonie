@@ -5,6 +5,8 @@ export interface NavInfo {
   navRightPadding: number;
 }
 
+export type NavMetrics = NavInfo;
+
 let cached: NavInfo | undefined;
 let listening = false;
 export function getNavInfo(): NavInfo {
@@ -14,7 +16,9 @@ export function getNavInfo(): NavInfo {
       wx.onWindowResize(() => { cached = undefined; });
       listening = true;
     }
-    const sys = wx.getSystemInfoSync();
+    const sys = typeof (wx as any).getWindowInfo === "function"
+      ? (wx as any).getWindowInfo()
+      : wx.getSystemInfoSync();
     const statusBarHeight = sys.statusBarHeight || 20;
     let navBarHeight = 44;
     let navRightPadding = 96;
@@ -24,11 +28,12 @@ export function getNavInfo(): NavInfo {
       : null;
 
     if (menu && menu.top && menu.height && menu.left) {
+      const gapTop = Math.max(4, menu.top - statusBarHeight);
       // 导航条高度 = (胶囊顶部 - 状态栏高度) * 2 + 胶囊高度
-      navBarHeight = Math.max(32, Math.min(88, Math.round((menu.top - statusBarHeight) * 2 + menu.height)));
-      // 胶囊占据的右侧留白（避免内容与微信原生胶囊重叠）
+      navBarHeight = Math.max(32, Math.min(88, Math.round(gapTop * 2 + menu.height)));
+      // 额外预留 16px，兼容开发版带小扳手/翻译图标的加宽胶囊
       if (sys.windowWidth && menu.left < sys.windowWidth) {
-        navRightPadding = sys.windowWidth - menu.left + 10;
+        navRightPadding = Math.ceil(sys.windowWidth - menu.left + 16);
       }
     }
 
@@ -46,3 +51,5 @@ export function getNavInfo(): NavInfo {
     };
   }
 }
+
+export const getSafeNavMetrics = getNavInfo;

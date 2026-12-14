@@ -64,6 +64,30 @@
       </view>
     </view>
 
+    <!-- 我的角色集横向预览条 -->
+    <view class="character-strip-section">
+      <view class="strip-head" bindtap="onNavCharacters">
+        <text class="strip-title">我的角色集</text>
+        <text class="strip-more">全部 ›</text>
+      </view>
+      <scroll-view class="character-scroll" scroll-x enable-flex>
+        <view
+          class="char-card {{activeCharacterId === item.id ? 'active' : ''}}"
+          wx:for="{{characterPreviewList}}"
+          wx:key="id"
+          data-id="{{item.id}}"
+          bindtap="onQuickSelectCharacter"
+        >
+          <image class="char-avatar" src="{{item.avatar}}" mode="aspectFill" />
+          <view class="char-name-row">
+            <text class="char-name">{{item.name}}</text>
+            <text wx:if="{{activeCharacterId === item.id}}" class="char-badge">使用中</text>
+          </view>
+          <text class="char-desc">{{item.tag}}</text>
+        </view>
+      </scroll-view>
+    </view>
+
     <!-- 设置与服务列表卡片 -->
     <view class="menu-list-card">
       <view class="menu-item" bindtap="onNavAccountSecurity">

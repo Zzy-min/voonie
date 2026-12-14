@@ -16,14 +16,10 @@
         <image class="search-icon-svg" src="/assets/icons/icon-search.svg" mode="aspectFit" />
       </view>
     </view>
-    <!-- 回到手帐体系引导（日历已是子页，可回根页） -->
-    <view class="diary-guide-banner" bindtap="onBackToJournal">
-      <image class="guide-icon-svg" src="/assets/icons/tab-bookshelf.svg" mode="aspectFit" />
-      <view class="guide-texts">
-        <text class="guide-title">回到手帐</text>
-        <text class="guide-sub">像翻开回忆手帐，慢慢叙</text>
-      </view>
-      <text class="guide-arrow">›</text>
+    <!-- 双段切换胶囊（回忆日历 | 我的书架） -->
+    <view class="hub-segment">
+      <view class="seg-item active">回忆日历</view>
+      <view class="seg-item" bindtap="onOpenBookshelf">我的书架</view>
     </view>
   </view>
 
@@ -58,8 +54,9 @@
             data-day="{{item.day}}"
             data-is-cur="{{item.isCurrentMonth}}"
           >
-            <view class="day-number-wrap">
-              <text class="day-num">{{item.day}}</text>
+            <view class="day-number-wrap {{item.hasDiary && item.cover ? 'has-thumb' : ''}}">
+              <image wx:if="{{item.hasDiary && item.cover}}" class="day-thumb-img" src="{{item.cover}}" mode="aspectFill" lazy-load="true" />
+              <text class="day-num {{item.hasDiary && item.cover ? 'on-thumb' : ''}}">{{item.day}}</text>
             </view>
             <text class="lunar-text">{{item.lunar}}</text>
             <view wx:if="{{item.hasDiary}}" class="diary-mark">

@@ -35,17 +35,15 @@
   min-height: 0;
   position: relative;
   z-index: 1;
-  /* 给主内容留出稳定的呼吸区，并消化高屏设备底部的无效留白。 */
-  padding: 72rpx 40rpx 0;
+  padding: 28rpx 36rpx 24rpx;
   box-sizing: border-box;
 }
 
 .header-nav {
   display: flex;
   align-items: center;
-  gap: 20rpx;
+  gap: 18rpx;
   height: 88rpx;
-  margin-top: 36rpx;
 }
 
 .back-btn {
@@ -63,21 +61,30 @@
 }
 
 .header-titles {
+  flex: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
+  overflow: hidden;
 }
 
 .record-title {
-  font-size: 38rpx;
-  font-weight: bold;
-  color: #3D332A;
+  display: block;
+  font-size: 34rpx;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .record-subtitle {
   font-size: 24rpx;
-  color: #7A6F64;
+  color: var(--text-secondary);
   margin-top: 4rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 灵感胶囊 (贴近案例图文转写气泡) */
@@ -213,10 +220,10 @@
 .transcript-card {
   margin: 8rpx 0 24rpx;
   padding: 24rpx;
-  border: 1rpx solid #eee3d5;
+  border: 1rpx solid var(--border-soft);
   border-radius: 24rpx;
-  background: #fffdf8;
-  box-shadow: 0 8rpx 28rpx rgba(84, 60, 35, 0.05);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-soft);
 }
 
 .transcript-label {
@@ -233,7 +240,7 @@
   font-size: 30rpx;
   line-height: 1.7;
 }
-.reference-card { margin: 0 0 30rpx; padding: 24rpx; border: 1rpx solid #eee3d5; border-radius: 20rpx; background: #fffdf8; }
+.reference-card { margin: 0 0 30rpx; padding: 24rpx; border: 1rpx solid var(--border-soft); border-radius: 24rpx; background: var(--bg-surface); box-shadow: var(--shadow-soft); }
 .generation-options { margin-bottom: 22rpx; border-bottom: 1rpx solid #eee3d5; }
 .generation-option { min-height: 70rpx; display: flex; align-items: center; justify-content: space-between; color: #7c6a5c; font-size: 23rpx; }
 .generation-option text:last-child { color: #b8752d; }
@@ -254,19 +261,15 @@
 .record-dock {
   position: relative;
   z-index: 2;
-  padding: 18rpx 40rpx calc(24rpx + env(safe-area-inset-bottom));
-  border-top: 1rpx solid #eee3d5;
-  background: rgba(250, 247, 240, 0.96);
+  padding: 18rpx 32rpx calc(20rpx + env(safe-area-inset-bottom));
+  border-top: 1rpx solid var(--border-soft);
+  background: rgba(255, 249, 241, 0.96);
 }
 
 /* 矮屏保持主要输入与提交操作可见，高屏则采用更舒展的纵向节奏。 */
 @media (max-height: 720px) {
-  .header-nav {
-    margin-top: 16rpx;
-  }
-
   .record-body {
-    padding-top: 28rpx;
+    padding-top: 20rpx;
   }
 
   .listening-dog-box {
@@ -311,35 +314,45 @@
 .stop-btn.disabled { opacity: .45; }
 
 .start-voice-btn {
-  width: 164rpx;
-  flex: none;
-  background: #e8a74c;
-  color: #3e3026;
-  font-size: 26rpx;
-  font-weight: 650;
-  gap: 6rpx;
+  flex: 1.15;
+  height: 88rpx;
+  min-height: 88rpx;
+  border-radius: 999rpx;
+  flex-direction: row;
+  background: linear-gradient(135deg, #E29B47 0%, #C9763E 100%);
+  color: #FFFDF8;
+  font-size: 28rpx;
+  font-weight: 600;
+  gap: 8rpx;
+  box-shadow: var(--shadow-cta);
 }
-.start-voice-btn image { width: 36rpx; height: 36rpx; }
+.start-voice-btn image { width: 32rpx; height: 32rpx; filter: brightness(0) invert(1); }
 .start-voice-btn.disabled { opacity: .45; }
 
 .quick-save-btn {
-  width: 170rpx;
-  flex: none;
-  background: #f5ede2;
-  color: #8f7e6e;
-  border: 1rpx solid #e3d5c3;
+  flex: 0.9;
+  height: 88rpx;
+  min-height: 88rpx;
+  border-radius: 999rpx;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  border: 1rpx solid var(--border-soft);
   font-size: 26rpx;
+  font-weight: 500;
 }
-.quick-save-btn.active { background: #fffaf2; color: #5b4a3d; border-color: #d7b892; }
+.quick-save-btn.active { background: var(--bg-surface); color: var(--text-primary); border-color: rgba(194, 103, 65, 0.35); }
 
 .send-diary-btn {
-  flex: 1;
-  background: #eee3d5;
-  color: #a89789;
-  font-size: 30rpx;
-  font-weight: 650;
+  flex: 1.15;
+  height: 88rpx;
+  min-height: 88rpx;
+  border-radius: 999rpx;
+  background: #EDE4D8;
+  color: var(--text-muted);
+  font-size: 28rpx;
+  font-weight: 600;
 }
-.send-diary-btn.active { background: #e8a74c; color: #3e3026; }
+.send-diary-btn.active { background: #4E3C2F; color: #FFFDF8; }
 
 .unified-entry-bar {
   position: relative;

@@ -9,14 +9,17 @@ page {
   --bg-secondary: #FBF2E7;
   --bg-surface: #FFFDF8;
   --bg-surface-soft: #F8F1E8;
+  --bg-tint: #F6EFE6;
   --bg-paper: #FFFDF8;
   --bg-paper-dark: #F4EBDD;
 
   /* 品牌色彩 */
-  --primary: #E8A74C;
-  --primary-hover: #D9983C;
-  --primary-pressed: #C7842F;
+  --primary: #C26741;
+  --primary-hover: #B25B37;
+  --primary-pressed: #A3512E;
   --primary-light: #F8DCA8;
+  --accent-amber: #E8A74C;
+  --accent-sage: #819875;
   --accent-fur: #E4A968;        /* 小狗毛色金黄 */
   --accent-scarf: #C26741;      /* 小狗领巾暖红 */
   --accent-heart: #E07A5F;      /* 情绪红心 */
@@ -24,16 +27,18 @@ page {
 
   /* 文字色彩 */
   --text-primary: #3E3026;
-  --text-secondary: #7C6A5C;
-  --text-muted: #A89789;
+  --text-secondary: #756355;
+  --text-muted: #9B8A7C;
   --text-inverse: #FFFDF8;
 
   /* 边框与阴影 */
-  --border-soft: #EEE3D5;
+  --border-soft: rgba(124, 106, 92, 0.14);
   --border-light: #F4ECE2;
-  --shadow-soft: 0 8rpx 40rpx rgba(84, 60, 35, 0.06);
-  --shadow-float: 0 8rpx 40rpx rgba(84, 60, 35, 0.06);
-  --shadow-book: 0 8rpx 40rpx rgba(84, 60, 35, 0.06);
+  --shadow-soft: 0 4rpx 18rpx rgba(62, 48, 38, 0.05);
+  --shadow-float: 0 14rpx 36rpx rgba(62, 48, 38, 0.10);
+  --shadow-cta: 0 14rpx 32rpx rgba(194, 103, 65, 0.24);
+  --shadow-book: 0 10rpx 28rpx rgba(62, 48, 38, 0.10);
+  --tabbar-safe-bottom: calc(168rpx + env(safe-area-inset-bottom));
 
   /* 圆角规范 */
   --radius-xs: 8rpx;

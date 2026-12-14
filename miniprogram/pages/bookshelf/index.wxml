@@ -31,16 +31,10 @@
       <text>正在整理你的日记与绘本…</text>
     </view>
     <block wx:else>
-    <!-- 回忆日历：书架的核心内容集合入口 -->
-    <view class="shelf-calendar-card" bindtap="onOpenCalendar">
-      <view class="cal-icon-box">
-        <image class="cal-svg" src="/assets/icons/tab-bookshelf.svg" mode="aspectFit" />
-      </view>
-      <view class="cal-info">
-        <text class="cal-title">回忆日历</text>
-        <text class="cal-sub">翻开每一天的平凡，看看都珍藏了什么</text>
-      </view>
-      <text class="cal-arrow">›</text>
+    <!-- 双段切换胶囊（回忆日历 | 我的书架） -->
+    <view class="hub-segment">
+      <view class="seg-item" bindtap="onOpenCalendar">回忆日历</view>
+      <view class="seg-item active">我的书架</view>
     </view>
 
     <!-- 空态 / 失败态 (书架手帐展示台意象) -->
@@ -80,9 +74,7 @@
           <view class="book-item" bindtap="onOpenBook" data-id="{{item.id}}">
             <view class="book-cover">
               <image class="cover-img" src="{{item.image}}" mode="aspectFill" lazy-load="true" />
-              <view class="mood-ribbon">
-                <text>{{item.mood}}</text>
-              </view>
+              <text wx:if="{{item.mood}}" class="cover-mood-pill">{{item.mood}}</text>
             </view>
             <text class="book-title">{{item.title}}</text>
             <text class="book-date">{{item.date}}</text>

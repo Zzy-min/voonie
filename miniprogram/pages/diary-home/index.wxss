@@ -8,7 +8,7 @@
   flex: 1;
   width: 100%;
   min-height: 0;
-  padding: 24rpx 40rpx calc(152rpx + env(safe-area-inset-bottom));
+  padding: 24rpx 40rpx var(--tabbar-safe-bottom);
   box-sizing: border-box;
 }
 .module-links { border-top: 1rpx solid #EEE3D5; }

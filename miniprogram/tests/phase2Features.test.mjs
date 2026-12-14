@@ -492,3 +492,111 @@ test("pages/profile defaults diaryNotifyEnabled to true and toggles global prefe
   assert.equal(storage.get("voling_diary_notify_enabled"), true);
   assert.equal(subscribeCalls, 1);
 });
+
+test("utils/nav.ts computes +16 capsule padding and exports getSafeNavMetrics", () => {
+  const { getNavInfo, getSafeNavMetrics } = loadMiniProgram("utils/nav.ts", {
+    wx: {
+      getWindowInfo: () => ({ statusBarHeight: 44, windowWidth: 390 }),
+      getMenuButtonBoundingClientRect: () => ({ top: 48, height: 32, left: 294 }),
+    },
+  });
+  assert.equal(getSafeNavMetrics, getNavInfo);
+  const info = getNavInfo();
+  assert.equal(info.statusBarHeight, 44);
+  assert.equal(info.navRightPadding, 390 - 294 + 16);
+});
+
+test("custom-tab-bar detects iOS platform for liquid glass styling", () => {
+  const iosBar = loadMiniProgram("custom-tab-bar/index.ts", {
+    wx: { getDeviceInfo: () => ({ platform: "ios" }) },
+    app: { globalData: { activeTab: 1 } },
+  });
+  iosBar.attached();
+  assert.equal(iosBar.data.isIOS, true);
+  assert.equal(iosBar.data.selected, 1);
+
+  const androidBar = loadMiniProgram("custom-tab-bar/index.ts", {
+    wx: { getDeviceInfo: () => ({ platform: "android" }) },
+    app: { globalData: { activeTab: 2 } },
+  });
+  androidBar.attached();
+  assert.equal(androidBar.data.isIOS, false);
+});
+
+test("final UI spec contracts across bookshelf, record, pet, calendar, and profile", async () => {
+  const bookshelfJson = JSON.parse(fs.readFileSync(path.join(root, "pages/bookshelf/index.json"), "utf8"));
+  assert.equal(bookshelfJson.navigationBarTextStyle, "black");
+
+  const bookshelfWxml = fs.readFileSync(path.join(root, "pages/bookshelf/index.wxml"), "utf8");
+  assert.ok(bookshelfWxml.includes("cover-mood-pill"));
+  assert.ok(bookshelfWxml.includes("hub-segment"));
+
+  const recordWxml = fs.readFileSync(path.join(root, "pages/record/index.wxml"), "utf8");
+  assert.ok(recordWxml.includes("reference-card"));
+  assert.ok(recordWxml.includes("onPrimaryRecordTap"));
+  assert.ok(recordWxml.includes("onSaveQuickNote"));
+  assert.ok(recordWxml.includes("onSubmitText"));
+  assert.equal(recordWxml.includes("page-container"), false);
+
+  const petWxss = fs.readFileSync(path.join(root, "pages/pet/index.wxss"), "utf8");
+  assert.ok(petWxss.includes("144rpx"));
+
+  const redirects = [];
+  const calendarPage = loadMiniProgram("pages/calendar/index.ts", {
+    wx: {
+      redirectTo: (opts) => redirects.push(opts.url),
+      setStorageSync: () => {},
+      getStorageSync: () => ({}),
+    },
+    api: {
+      getSessionScope: () => "u-cal",
+      getAccessToken: () => "tok",
+      thumbnailUrl: (u) => `${u}?thumb=1`,
+      authenticatedMediaUrl: async (u) => `/cached${u}`,
+      listDiaries: async () => [
+        { id: "d-cal", title: "日历绘本", entry_date: "2026-10-05", panels: [{ image_url: "/p1.png" }] },
+      ],
+    },
+  });
+  const applyCalSetData = calendarPage.setData.bind(calendarPage);
+  calendarPage.setData = (patch, cb) => { applyCalSetData(patch); cb?.(); };
+  calendarPage.onOpenBookshelf();
+  assert.deepEqual(redirects, ["/pages/bookshelf/index"]);
+  calendarPage.setData({ year: 2026, month: 10, selectedDate: 5 });
+  await calendarPage.fetchDiaries();
+  await new Promise((r) => setTimeout(r, 15));
+  await new Promise((r) => setImmediate(r));
+  const day5 = calendarPage.data.calendarDays.find((d) => d.isCurrentMonth && d.day === 5);
+  assert.equal(day5?.cover, "/cached/p1.png?thumb=1");
+  calendarPage.onUnload();
+
+  const selectedChars = [];
+  const profilePage = loadMiniProgram("pages/profile/index.ts", {
+    wx: {
+      getStorageSync: () => undefined,
+      setStorageSync: () => {},
+      showToast: () => {},
+      showShareMenu: () => {},
+      getMenuButtonBoundingClientRect: () => ({ top: 24, height: 32, left: 280 }),
+      getWindowInfo: () => ({ statusBarHeight: 20, windowWidth: 375 }),
+    },
+    api: {
+      diaryDraftKey: () => "draft",
+      getAccessToken: () => "",
+      getActiveCharacterId: () => "official:xia",
+      setActiveCharacterId: (id) => selectedChars.push(id),
+      getCurrentUser: async () => null,
+      getPreferences: async () => ({ memory_opt_in: true }),
+      logoutUser: async () => {},
+      listDiaries: async () => [],
+      updatePreferences: async () => ({}),
+      getSessionScope: () => "u1",
+      getSavedUser: () => null,
+    },
+  });
+  profilePage.onLoad();
+  assert.equal(profilePage.data.characterPreviewList.length, 4);
+  profilePage.onQuickSelectCharacter({ currentTarget: { dataset: { id: "official:chen" } } });
+  assert.equal(profilePage.data.activeCharacterId, "official:chen");
+  assert.deepEqual(selectedChars, ["official:chen"]);
+});

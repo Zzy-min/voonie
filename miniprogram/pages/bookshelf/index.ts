@@ -157,9 +157,9 @@ Page({
     wx.switchTab({ url: "/pages/square/index" });
   },
 
-  // 回忆日历（子入口，视觉丰富书架）
+  // 回忆日历（子入口，双段切换）
   onOpenCalendar() {
-    wx.navigateTo({ url: "/pages/calendar/index" });
+    wx.redirectTo({ url: "/pages/calendar/index" });
   },
 
   onSearch() {
