@@ -1,8 +1,12 @@
 /* pages/diary-home/index.wxss — 回忆日历 & 我的书架双段直达视图 */
 .diary-page {
   background-color: #FAF7F0;
-  min-height: 100vh;
-  padding-bottom: var(--tabbar-safe-bottom);
+  height: 100vh;
+  min-height: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
   position: relative;
 }
 
@@ -19,6 +23,7 @@
 }
 
 .diary-hub-header {
+  flex: none;
   position: relative;
   z-index: 2;
   padding: 8rpx 36rpx 0;
@@ -97,6 +102,9 @@
 }
 
 .diary-hub-scroll {
+  flex: 1;
+  height: 0;
+  min-height: 0;
   width: 100%;
   position: relative;
   z-index: 1;
@@ -104,7 +112,7 @@
 
 .diary-hub-content {
   width: 100%;
-  padding: 4rpx 36rpx 16rpx;
+  padding: 4rpx 36rpx var(--tabbar-safe-bottom);
   box-sizing: border-box;
 }
 

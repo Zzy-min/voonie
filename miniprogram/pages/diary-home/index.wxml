@@ -19,7 +19,7 @@
     </view>
   </view>
 
-  <view class="diary-hub-scroll">
+  <scroll-view class="diary-hub-scroll" scroll-y>
     <view class="diary-hub-content">
       <!-- 视图 A：回忆日历（默认直接进入） -->
       <block wx:if="{{activeView === 'calendar'}}">
@@ -143,5 +143,5 @@
         </block>
       </block>
     </view>
-  </view>
+  </scroll-view>
 </view>

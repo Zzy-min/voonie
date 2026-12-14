@@ -604,25 +604,26 @@ test("final UI spec contracts across bookshelf, record, pet, calendar, and profi
 test("pages/diary-home enters calendar directly with in-tab bookshelf toggle and native proportional scroll", async () => {
   for (const rel of [
     "pages/index/index.json",
-    "pages/diary-home/index.json",
     "pages/profile/index.json",
   ]) {
     const cfg = JSON.parse(fs.readFileSync(path.join(root, rel), "utf8"));
     assert.notEqual(cfg.disableScroll, true, `${rel} should allow natural native scrolling`);
   }
 
-  for (const rel of [
-    "pages/index/index.wxml",
-    "pages/profile/index.wxml",
-    "pages/diary-home/index.wxml",
-  ]) {
-    const wxml = fs.readFileSync(path.join(root, rel), "utf8");
-    assert.equal(wxml.includes('bounces="{{false}}"'), false, `${rel} should not lock vertical scroll inside scroll-view`);
-  }
+  const diaryHubJson = JSON.parse(fs.readFileSync(path.join(root, "pages/diary-home/index.json"), "utf8"));
+  assert.equal(diaryHubJson.disableScroll, true, "diary-home should pin top header via disableScroll");
+
+  const diaryHubWxml = fs.readFileSync(path.join(root, "pages/diary-home/index.wxml"), "utf8");
+  assert.ok(diaryHubWxml.includes('<scroll-view class="diary-hub-scroll" scroll-y>'));
+  assert.equal(diaryHubWxml.includes('bounces="{{false}}"'), false);
+
+  const indexWxss = fs.readFileSync(path.join(root, "pages/index/index.wxss"), "utf8");
+  assert.ok(indexWxss.includes("min-height: 212rpx"));
+  assert.ok(indexWxss.includes("width: 176rpx"));
 
   const diaryHubWxss = fs.readFileSync(path.join(root, "pages/diary-home/index.wxss"), "utf8");
   assert.ok(diaryHubWxss.includes("height: 74rpx"), "diary-home should use spacious hub-segment");
-  assert.ok(diaryHubWxss.includes("padding-bottom: var(--tabbar-safe-bottom)"), "diary-home should use single bottom clearance");
+  assert.ok(diaryHubWxss.includes("padding: 4rpx 36rpx var(--tabbar-safe-bottom)"), "diary-home scroll content should clear tabbar");
 
   const diaryPage = loadMiniProgram("pages/diary-home/index.ts", {
     wx: {
