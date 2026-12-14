@@ -1,4 +1,4 @@
-.chat-page { height: 100vh; min-height: 0; padding-bottom: calc(144rpx + env(safe-area-inset-bottom)); background: #FFF9F1; overflow: hidden; }
+.chat-page { height: 100vh; min-height: 0; padding-bottom: calc(124rpx + env(safe-area-inset-bottom)); padding-bottom: calc(124rpx + max(20rpx, env(safe-area-inset-bottom))); background: #FFF9F1; overflow: hidden; }
 .chat-header { background: #FFFDF8; border-bottom: 1rpx solid #EEE3D5; }
 .header-nav { padding-left: 40rpx; display: flex; align-items: center; gap: 18rpx; }
 .header-avatar { width: 64rpx; height: 64rpx; border-radius: 50%; background: #F8DCA8; }
@@ -22,7 +22,7 @@
 .vonnie-bubble { border-bottom-left-radius: 8rpx; background: #FFFDF8; border: 1rpx solid #EEE3D5; color: #3E3026; }
 .user-bubble { border-bottom-right-radius: 8rpx; background: #F8E7C8; color: #3E3026; }
 .thinking { color: #7C6A5C; }
-.composer-wrap { position: fixed; left: 0; right: 0; bottom: calc(144rpx + env(safe-area-inset-bottom)); z-index: 1000; width: 100%; padding: 12rpx 24rpx 18rpx; box-sizing: border-box; background: #FFFDF8; border-top: 1rpx solid #EEE3D5; transition: bottom 120ms ease-out; }
+.composer-wrap { position: fixed; left: 0; right: 0; bottom: calc(124rpx + env(safe-area-inset-bottom)); bottom: calc(124rpx + max(20rpx, env(safe-area-inset-bottom))); z-index: 1000; width: 100%; padding: 12rpx 24rpx 18rpx; box-sizing: border-box; background: #FFFDF8; border-top: 1rpx solid #EEE3D5; transition: bottom 120ms ease-out; }
 .composer-wrap.keyboard-open { padding-bottom: 12rpx; box-shadow: 0 -8rpx 30rpx rgba(84, 60, 35, 0.06); }
 .quick-prompts { width: 100%; margin-bottom: 12rpx; white-space: nowrap; }
 .quick-row { display: inline-flex; gap: 12rpx; }

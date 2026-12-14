@@ -16,12 +16,14 @@ import {
   requestDiaryReadySubscribe,
 } from "../../utils/subscribe";
 
+const initNav = getNavInfo();
+
 Page({
   ...homeShareHandlers,
   data: {
-    statusBarHeight: 20,
-    navBarHeight: 44,
-    navRightPadding: 96,
+    statusBarHeight: initNav.statusBarHeight,
+    navBarHeight: initNav.navBarHeight,
+    navRightPadding: initNav.navRightPadding,
     nickname: "小主人",
     companionDays: 0,
     diaryCount: 0,
@@ -37,13 +39,14 @@ Page({
   onLoad() {
     enableHomeShareMenu();
     const nav = getNavInfo();
-    this.setData({
-      statusBarHeight: nav.statusBarHeight,
-      navBarHeight: nav.navBarHeight,
-      navRightPadding: nav.navRightPadding,
+    const patch: Record<string, any> = {
       diaryNotifyEnabled: isDiaryReadyNotifyEnabled(),
       activeCharacterId: (typeof getActiveCharacterId === "function" ? getActiveCharacterId() : "") || "official:xia",
-    });
+    };
+    if (this.data.statusBarHeight !== nav.statusBarHeight) patch.statusBarHeight = nav.statusBarHeight;
+    if (this.data.navBarHeight !== nav.navBarHeight) patch.navBarHeight = nav.navBarHeight;
+    if (this.data.navRightPadding !== nav.navRightPadding) patch.navRightPadding = nav.navRightPadding;
+    this.setData(patch);
     this.loadUserData();
   },
 
@@ -82,9 +85,22 @@ Page({
     const loggedIn = Boolean(getAccessToken());
     if (this.data.loggedIn !== loggedIn) this.setData({ loggedIn });
     const saved = getSavedUser();
-    if (saved) this.setData({ nickname: saved.nickname || "小主人", companionDays: saved.companion_days || 0 });
+    if (saved) {
+      const nextNick = saved.nickname || "小主人";
+      const nextDays = saved.companion_days || 0;
+      const savedPatch: Record<string, any> = {};
+      if (this.data.nickname !== nextNick) savedPatch.nickname = nextNick;
+      if (this.data.companionDays !== nextDays) savedPatch.companionDays = nextDays;
+      if (Object.keys(savedPatch).length > 0) this.setData(savedPatch);
+    }
     if (!loggedIn) {
-      this.setData({ nickname: "游客", companionDays: 0, diaryCount: 0, comicCount: 0, voiceDays: 0 });
+      const guestPatch: Record<string, any> = {};
+      if (this.data.nickname !== "游客") guestPatch.nickname = "游客";
+      if (this.data.companionDays !== 0) guestPatch.companionDays = 0;
+      if (this.data.diaryCount !== 0) guestPatch.diaryCount = 0;
+      if (this.data.comicCount !== 0) guestPatch.comicCount = 0;
+      if (this.data.voiceDays !== 0) guestPatch.voiceDays = 0;
+      if (Object.keys(guestPatch).length > 0) this.setData(guestPatch);
       return;
     }
     await Promise.all([
@@ -101,10 +117,12 @@ Page({
             companion = Math.max(1, Math.floor(delta) + 1);
           }
         }
-        this.setData({
-          nickname: user.nickname || "小主人",
-          companionDays: companion || 0,
-        });
+        const nextNick = user.nickname || "小主人";
+        const nextDays = companion || 0;
+        const userPatch: Record<string, any> = {};
+        if (this.data.nickname !== nextNick) userPatch.nickname = nextNick;
+        if (this.data.companionDays !== nextDays) userPatch.companionDays = nextDays;
+        if (Object.keys(userPatch).length > 0) this.setData(userPatch);
       }
     } catch (e) {
       console.warn("Load user profile failed:", e);
@@ -122,12 +140,11 @@ Page({
         const dateKey = this.diaryDateKey(d.entry_date || d.created_at || "", d.timezone || "Asia/Shanghai");
         if (dateKey) dateSet.add(dateKey);
       }
-      this.setData({
-        diaryCount: safeDiaries.length,
-        comicCount: comic,
-        // 真实“哪天写过或录过日记”的业务日期数；无则 0。
-        voiceDays: dateSet.size,
-      });
+      const statsPatch: Record<string, number> = {};
+      if (this.data.diaryCount !== safeDiaries.length) statsPatch.diaryCount = safeDiaries.length;
+      if (this.data.comicCount !== comic) statsPatch.comicCount = comic;
+      if (this.data.voiceDays !== dateSet.size) statsPatch.voiceDays = dateSet.size;
+      if (Object.keys(statsPatch).length > 0) this.setData(statsPatch);
     } catch (e) {
       console.warn("Load diary statistics failed:", e);
     } })(),
@@ -135,7 +152,9 @@ Page({
     (async () => { try {
       const preferences = await getPreferences();
       if (scope !== getSessionScope()) return;
-      this.setData({ memoryOptIn: preferences.memory_opt_in });
+      if (this.data.memoryOptIn !== preferences.memory_opt_in) {
+        this.setData({ memoryOptIn: preferences.memory_opt_in });
+      }
     } catch (e) {
       console.warn("Load memory preference failed:", e);
     } })(),

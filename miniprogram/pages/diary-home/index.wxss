@@ -26,11 +26,12 @@
   flex: none;
   position: relative;
   z-index: 2;
-  padding: 8rpx 36rpx 0;
+  padding: 0;
 }
 
 .header-nav {
-  height: 88rpx;
+  padding-left: 36rpx;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -71,8 +72,8 @@
 }
 
 .hub-segment {
-  margin: 22rpx auto 28rpx;
-  width: 100%;
+  margin: 18rpx auto 24rpx;
+  width: calc(100% - 72rpx);
   max-width: 520rpx;
   padding: 8rpx;
   gap: 10rpx;

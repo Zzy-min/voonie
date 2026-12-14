@@ -1,6 +1,7 @@
 <!-- custom-tab-bar/index.wxml -->
-<view wx:if="{{!hidden}}" class="tab-bar-container {{isIOS ? 'glass-ios' : ''}}">
-  <view class="tab-bar">
+<view wx:if="{{!hidden}}" class="tab-bar-shell" style="{{bottomInset > 0 ? 'padding-bottom: ' + bottomInset + 'px;' : ''}}">
+  <view class="tab-bar-container {{isIOS ? 'glass-ios' : ''}}">
+    <view class="tab-bar">
     <!-- 1. 首页 -->
     <view class="tab-item {{selected === 0 ? 'active' : ''}}" data-index="0" data-path="/pages/index/index" bindtap="switchTab">
       <view class="tab-icon">
@@ -33,6 +34,7 @@
         <image class="tab-icon-img icon-active" src="/assets/icons/tab-profile-active.svg" mode="aspectFit" />
       </view>
       <text class="tab-label">我的</text>
+    </view>
     </view>
   </view>
 </view>

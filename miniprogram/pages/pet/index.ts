@@ -13,14 +13,16 @@ interface ChatMsg {
   content: string;
 }
 
+const initNav = getNavInfo();
+
 Page({
   ...homeShareHandlers,
   keyboardHeightListener: null as null | ((res: { height: number }) => void),
 
   data: {
-    statusBarHeight: 20,
-    navBarHeight: 44,
-    navRightPadding: 96,
+    statusBarHeight: initNav.statusBarHeight,
+    navBarHeight: initNav.navBarHeight,
+    navRightPadding: initNav.navRightPadding,
     inputValue: "",
     inputCursor: 0,
     messages: [] as ChatMsg[],
@@ -42,19 +44,21 @@ Page({
   },
 
   unsubscribeChat: null as null | (() => void),
+  _scrolledOnce: false,
 
   onLoad() {
     enableHomeShareMenu();
     const nav = getNavInfo();
     const now = new Date();
     const weekdays = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
-    this.setData({
-      statusBarHeight: nav.statusBarHeight,
-      navBarHeight: nav.navBarHeight,
-      navRightPadding: nav.navRightPadding,
+    const patch: Record<string, any> = {
       dateLabel: `${now.getMonth() + 1}月${now.getDate()}日 · ${weekdays[now.getDay()]}`,
       messages: [],
-    });
+    };
+    if (this.data.statusBarHeight !== nav.statusBarHeight) patch.statusBarHeight = nav.statusBarHeight;
+    if (this.data.navBarHeight !== nav.navBarHeight) patch.navBarHeight = nav.navBarHeight;
+    if (this.data.navRightPadding !== nav.navRightPadding) patch.navRightPadding = nav.navRightPadding;
+    this.setData(patch);
     this.keyboardHeightListener = (res: { height: number }) => {
       this.applyKeyboardHeight(res && res.height);
     };
@@ -66,7 +70,10 @@ Page({
 
   onShow() {
     petSession.sync();
-    this.scrollToLatest();
+    if (!this._scrolledOnce) {
+      this._scrolledOnce = true;
+      this.scrollToLatest();
+    }
     const app = getApp();
     if (app && app.globalData) {
       app.globalData.activeTab = 2;
@@ -160,11 +167,13 @@ Page({
     try {
       const res = await getPetStatus(this.data.petName || "Vonnie");
       const status = res.status || "";
-      this.setData({
-        petStatus: status,
-        petStatusLabel: this.softStatusLabel(status),
-        greeting: res.greeting || this.data.greeting,
-      });
+      const nextLabel = this.softStatusLabel(status);
+      const nextGreeting = res.greeting || this.data.greeting;
+      const patch: Record<string, any> = {};
+      if (this.data.petStatus !== status) patch.petStatus = status;
+      if (this.data.petStatusLabel !== nextLabel) patch.petStatusLabel = nextLabel;
+      if (this.data.greeting !== nextGreeting) patch.greeting = nextGreeting;
+      if (Object.keys(patch).length > 0) this.setData(patch);
     } catch (e) {
       console.warn("Load pet status failed:", e);
     }
@@ -229,10 +238,11 @@ Page({
     const growth = await getCompanionGrowth();
     if (!growth) return;
     const latestItem = growth.unlocked_items?.length ? growth.unlocked_items[growth.unlocked_items.length - 1] : "";
-    this.setData({
-      companionStage: growth.stage || "初遇小狗",
-      unlockedItem: latestItem,
-    });
+    const nextStage = growth.stage || "初遇小狗";
+    const patch: Record<string, any> = {};
+    if (this.data.companionStage !== nextStage) patch.companionStage = nextStage;
+    if (this.data.unlockedItem !== latestItem) patch.unlockedItem = latestItem;
+    if (Object.keys(patch).length > 0) this.setData(patch);
   },
 
   async onOpenWeeklyLetter() {

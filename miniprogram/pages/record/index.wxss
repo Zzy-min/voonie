@@ -1,6 +1,6 @@
 /* pages/record/index.wxss */
 .record-page {
-  background-color: #FAF7F0;
+  background-color: #FFF9F1;
   display: flex;
   flex-direction: column;
   padding: 0;
@@ -27,7 +27,7 @@
   z-index: 1;
   display: flex;
   flex-direction: column;
-  padding: 0 40rpx;
+  padding: 0;
 }
 
 .record-body {
@@ -44,7 +44,8 @@
   display: flex;
   align-items: center;
   gap: 18rpx;
-  height: 88rpx;
+  padding-left: 40rpx;
+  box-sizing: border-box;
 }
 
 .back-btn {

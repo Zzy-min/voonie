@@ -4,7 +4,7 @@
 .date-text, .brand-text { display: block; }
 .date-text { font-size: 24rpx; color: #7C6A5C; }
 .brand-text { margin-top: 2rpx; font-size: 30rpx; font-weight: 650; color: #3E3026; }
-.icon-btn { width: 64rpx; height: 64rpx; display: flex; align-items: center; justify-content: center; }
+.icon-btn { width: 64rpx; height: 64rpx; margin-right: 12rpx; display: flex; align-items: center; justify-content: center; }
 .icon-btn image { width: 38rpx; height: 38rpx; }
 .home-body { flex: 1; display: flex; flex-direction: column; }
 .hero { margin: 14rpx 36rpx 0; padding: 14rpx 0 8rpx; position: relative; background: transparent; border-radius: 0; }

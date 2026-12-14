@@ -539,7 +539,7 @@ test("final UI spec contracts across bookshelf, record, pet, calendar, and profi
   assert.equal(recordWxml.includes("page-container"), false);
 
   const petWxss = fs.readFileSync(path.join(root, "pages/pet/index.wxss"), "utf8");
-  assert.ok(petWxss.includes("144rpx"));
+  assert.ok(petWxss.includes("124rpx"));
 
   const redirects = [];
   const calendarPage = loadMiniProgram("pages/calendar/index.ts", {
@@ -750,6 +750,76 @@ test("tab switch does not flicker custom-tab-bar or wipe home covers on warm ref
   const tabBarWxss = fs.readFileSync(path.join(root, "custom-tab-bar/index.wxss"), "utf8");
   const tabBarWxml = fs.readFileSync(path.join(root, "custom-tab-bar/index.wxml"), "utf8");
   assert.equal(/backdrop-filter/i.test(tabBarWxss), false, "custom-tab-bar must avoid backdrop-filter to prevent iOS WKWebView flicker");
+  assert.equal(/\.tab-item:active\s*\{[^}]*transform:\s*scale/i.test(tabBarWxss), false, "custom-tab-bar must avoid active scale transition flicker");
+  assert.match(tabBarWxss, /\.tab-bar-shell/);
+  assert.match(tabBarWxml, /tab-bar-shell/);
   assert.match(tabBarWxml, /icon-default/);
   assert.match(tabBarWxml, /icon-active/);
+});
+
+test("utils/nav.ts centers Dynamic Island capsule and avoids caching cold-start zero rect", () => {
+  let menuCalls = 0;
+  const { getNavInfo } = loadMiniProgram("utils/nav.ts", {
+    wx: {
+      getWindowInfo: () => ({ statusBarHeight: 59, windowWidth: 393, screenHeight: 852, safeArea: { bottom: 818 } }),
+      getMenuButtonBoundingClientRect: () => {
+        menuCalls += 1;
+        if (menuCalls === 1) return { top: 0, height: 0, left: 0 };
+        return { top: 54, height: 32, left: 296 };
+      },
+    },
+  });
+  const cold = getNavInfo();
+  assert.equal(cold.safeAreaBottom, 34);
+  const warm = getNavInfo();
+  assert.equal(warm.statusBarHeight + warm.navBarHeight / 2, 54 + 16);
+  assert.equal(warm.navRightPadding, 393 - 296 + 16);
+});
+
+test("custom-tab-bar resolves route on attached without initial Tab 0 flash, and diary-home skips no-op warm fetch", async () => {
+  const bar = loadMiniProgram("custom-tab-bar/index.ts", {
+    wx: {
+      getDeviceInfo: () => ({ platform: "ios" }),
+      getWindowInfo: () => ({ screenHeight: 852, safeArea: { bottom: 818 } }),
+    },
+    app: { globalData: { activeTab: 0 } },
+    globals: {
+      getCurrentPages: () => [{ route: "pages/pet/index" }],
+    },
+  });
+  assert.equal(bar.data.selected, -1);
+  assert.equal(bar.data.bottomInset, 34);
+  bar.attached();
+  assert.equal(bar.data.selected, 2);
+
+  const diaryPage = loadMiniProgram("pages/diary-home/index.ts", {
+    wx: {
+      getStorageSync: () => undefined,
+      setStorageSync: () => {},
+      showShareMenu: () => {},
+      getWindowInfo: () => ({ statusBarHeight: 47, windowWidth: 390 }),
+      getMenuButtonBoundingClientRect: () => ({ top: 51, height: 32, left: 294 }),
+    },
+    api: {
+      getSessionScope: () => "u-cal",
+      getAccessToken: () => "tok",
+      thumbnailUrl: (u) => `${u}?thumb=1`,
+      authenticatedMediaUrl: async (u) => `/cached${u}`,
+      subscribeDiaryUpdates: () => () => {},
+      diarySyncLabel: () => "",
+      listDiaries: async () => [
+        { id: "d-cal-1", title: "日历第一条", mood: "平静", entry_date: "2026-12-14", created_at: "2026-12-14T10:00:00Z", panels: [] },
+      ],
+    },
+  });
+  await diaryPage.fetchDiaries();
+  let warmSetDataCalls = 0;
+  const origSetData = diaryPage.setData.bind(diaryPage);
+  diaryPage.setData = (patch, cb) => {
+    warmSetDataCalls += 1;
+    origSetData(patch, cb);
+  };
+  await diaryPage.fetchDiaries();
+  assert.equal(warmSetDataCalls, 0);
+  diaryPage.onUnload();
 });

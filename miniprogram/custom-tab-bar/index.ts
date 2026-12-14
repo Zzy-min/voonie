@@ -1,4 +1,11 @@
 // custom-tab-bar/index.ts
+const TAB_ROUTES = [
+  "pages/index/index",
+  "pages/diary-home/index",
+  "pages/pet/index",
+  "pages/profile/index",
+];
+
 function detectIsIOS(): boolean {
   try {
     const device = typeof (wx as any).getDeviceInfo === "function"
@@ -10,7 +17,28 @@ function detectIsIOS(): boolean {
   }
 }
 
-function getInitialTab(): number {
+function detectSafeAreaBottom(): number {
+  try {
+    const sys = typeof (wx as any).getWindowInfo === "function"
+      ? (wx as any).getWindowInfo()
+      : (typeof wx.getSystemInfoSync === "function" ? wx.getSystemInfoSync() : {});
+    if (sys && sys.screenHeight && sys.safeArea && typeof sys.safeArea.bottom === "number") {
+      return Math.max(0, Math.round(sys.screenHeight - sys.safeArea.bottom));
+    }
+    return 0;
+  } catch {
+    return 0;
+  }
+}
+
+function resolveTabIndex(): number {
+  try {
+    const pages = typeof getCurrentPages === "function" ? getCurrentPages() : [];
+    const current = pages && pages.length ? pages[pages.length - 1] : null;
+    const route = current && current.route ? String(current.route).replace(/^\/+/, "") : "";
+    const matched = route ? TAB_ROUTES.indexOf(route) : -1;
+    if (matched >= 0) return matched;
+  } catch {}
   try {
     const app = typeof getApp === "function" ? getApp<{ globalData?: { activeTab?: number } }>() : undefined;
     const idx = app?.globalData?.activeTab;
@@ -22,18 +50,20 @@ function getInitialTab(): number {
 
 Component({
   data: {
-    selected: getInitialTab(),
+    selected: -1,
     hidden: false,
     isIOS: detectIsIOS(),
+    bottomInset: detectSafeAreaBottom(),
   },
 
   attached() {
-    const app = getApp();
-    const t = app && app.globalData ? (app.globalData.activeTab != null ? app.globalData.activeTab : 0) : 0;
+    const t = resolveTabIndex();
     const isIOS = detectIsIOS();
+    const bottomInset = detectSafeAreaBottom();
     const patch: Record<string, any> = {};
     if (this.data.selected !== t) patch.selected = t;
     if (this.data.isIOS !== isIOS) patch.isIOS = isIOS;
+    if (this.data.bottomInset !== bottomInset) patch.bottomInset = bottomInset;
     if (Object.keys(patch).length > 0) this.setData(patch);
   },
 

@@ -1,10 +1,21 @@
-/* custom-tab-bar/index.wxss — 悬浮胶囊 + iOS 液态玻璃增强 */
-.tab-bar-container {
+/* custom-tab-bar/index.wxss — 悬浮胶囊 + iOS 稳定高光质感与安全区底座 */
+.tab-bar-shell {
   position: fixed;
-  left: 32rpx;
-  right: 32rpx;
-  bottom: calc(20rpx + env(safe-area-inset-bottom));
+  left: 0;
+  right: 0;
+  bottom: 0;
   z-index: 999;
+  pointer-events: none;
+  padding: 12rpx 32rpx 20rpx;
+  padding-bottom: calc(20rpx + constant(safe-area-inset-bottom));
+  padding-bottom: max(20rpx, env(safe-area-inset-bottom));
+  background: linear-gradient(180deg, rgba(255, 249, 241, 0) 0%, rgba(255, 249, 241, 0.90) 62%, #FFF9F1 100%);
+  box-sizing: border-box;
+}
+
+.tab-bar-container {
+  pointer-events: auto;
+  width: 100%;
   border-radius: 999rpx;
   /* Android 顺滑高透奶油实体胶囊 */
   background: rgba(255, 253, 248, 0.94);
@@ -23,7 +34,7 @@
 }
 
 .tab-bar {
-  height: 112rpx;
+  height: 108rpx;
   padding: 0 14rpx;
   display: flex;
   align-items: center;
@@ -33,7 +44,7 @@
 .tab-item {
   flex: 1;
   min-width: 0;
-  height: 88rpx;
+  height: 86rpx;
   border-radius: 999rpx;
   display: flex;
   flex-direction: column;
@@ -41,10 +52,8 @@
   justify-content: center;
   gap: 4rpx;
   color: #9B8A7C;
-  transition: transform 100ms ease;
 }
 
-.tab-item:active { transform: scale(0.95); }
 .tab-item.active {
   color: #C26741;
   background: rgba(194, 103, 65, 0.11);

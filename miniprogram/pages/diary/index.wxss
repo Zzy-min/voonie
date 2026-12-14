@@ -6,8 +6,8 @@
   overflow: hidden;
 }
 
-.diary-header { flex: none; padding: 0 32rpx; background: #FFF9F1; border-bottom: 1rpx solid #EEE3D5; }
-.header-nav { display: flex; align-items: center; justify-content: space-between; gap: 14rpx; }
+.diary-header { flex: none; padding: 0; background: #FFF9F1; border-bottom: 1rpx solid #EEE3D5; }
+.header-nav { display: flex; align-items: center; justify-content: space-between; gap: 14rpx; padding-left: 32rpx; box-sizing: border-box; }
 .nav-back-btn { width: 64rpx; height: 64rpx; flex: none; display: flex; align-items: center; justify-content: center; }
 .back-icon-svg { width: 34rpx; height: 34rpx; }
 .header-date { flex: 1; min-width: 0; font-size: 28rpx; font-weight: 600; color: #3E3026; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

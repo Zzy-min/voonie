@@ -1,6 +1,6 @@
 /* pages/calendar/index.wxss */
 .calendar-page {
-  background-color: #FAF7F0;
+  background-color: #FFF9F1;
   height: 100vh;
   min-height: 0;
   padding-bottom: 0;
@@ -23,11 +23,12 @@
 .calendar-header {
   position: relative;
   z-index: 1;
-  padding: 0 36rpx;
+  padding: 0;
 }
 
 .header-nav {
-  height: 88rpx;
+  padding-left: 36rpx;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;

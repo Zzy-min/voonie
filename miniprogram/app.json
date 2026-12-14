@@ -38,7 +38,7 @@
     "custom": true,
     "color": "#7A6F64",
     "selectedColor": "#D9845B",
-    "backgroundColor": "#FAF7F0",
+    "backgroundColor": "#FFF9F1",
     "borderStyle": "white",
     "list": [
       { "pagePath": "pages/index/index", "text": "首页" },

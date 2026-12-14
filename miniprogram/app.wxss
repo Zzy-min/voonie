@@ -38,7 +38,8 @@ page {
   --shadow-float: 0 14rpx 36rpx rgba(62, 48, 38, 0.10);
   --shadow-cta: 0 14rpx 32rpx rgba(194, 103, 65, 0.24);
   --shadow-book: 0 10rpx 28rpx rgba(62, 48, 38, 0.10);
-  --tabbar-safe-bottom: calc(156rpx + env(safe-area-inset-bottom));
+  --tabbar-safe-bottom: calc(136rpx + env(safe-area-inset-bottom));
+  --tabbar-safe-bottom: calc(136rpx + max(20rpx, env(safe-area-inset-bottom)));
 
   /* 圆角规范 */
   --radius-xs: 8rpx;

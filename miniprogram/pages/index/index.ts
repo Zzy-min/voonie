@@ -6,13 +6,28 @@ import { readDiaryDraft, writeDiaryDraft } from "../../utils/draftStorage";
 import { enableHomeShareMenu, homeShareHandlers } from "../../utils/homeShare";
 import { subscribeDiaryUpdates, diarySyncLabel } from "../../utils/api";
 
+const initNav = getNavInfo();
+
+function homeCardSignature(item: (DiaryItem & { cover?: string }) | null | undefined): string {
+  if (!item) return "";
+  return [
+    item.id || "",
+    item.title || "",
+    item.mood || "",
+    item.summary || "",
+    item.full_content || "",
+    item.date_label || "",
+    item.cover || "",
+  ].join("|");
+}
+
 Page({
   ...homeShareHandlers,
   inputText: "",
   data: {
-    statusBarHeight: 20,
-    navBarHeight: 44,
-    navRightPadding: 96,
+    statusBarHeight: initNav.statusBarHeight,
+    navBarHeight: initNav.navBarHeight,
+    navRightPadding: initNav.navRightPadding,
     currentDateStr: "",
     chatVisible: false,
     showHeart: false,
@@ -32,11 +47,11 @@ Page({
       try { wx.hideToast(); } catch (_) {}
     }
     const nav = getNavInfo();
-    this.setData({
-      statusBarHeight: nav.statusBarHeight,
-      navBarHeight: nav.navBarHeight,
-      navRightPadding: nav.navRightPadding,
-    });
+    const navPatch: Record<string, number> = {};
+    if (this.data.statusBarHeight !== nav.statusBarHeight) navPatch.statusBarHeight = nav.statusBarHeight;
+    if (this.data.navBarHeight !== nav.navBarHeight) navPatch.navBarHeight = nav.navBarHeight;
+    if (this.data.navRightPadding !== nav.navRightPadding) navPatch.navRightPadding = nav.navRightPadding;
+    if (Object.keys(navPatch).length > 0) this.setData(navPatch);
     this.updateDateDisplay();
   },
 
@@ -107,13 +122,23 @@ Page({
       if (version !== this.homeRevision || scope !== getSessionScope()) return;
       const todayCover = today && prevToday && prevToday.id === today.id ? (prevToday.cover || "") : "";
       const recentCover = recent && prevRecent && prevRecent.id === recent.id ? (prevRecent.cover || "") : "";
-      this.setData({
-        todayDiary: today ? { ...today, cover: todayCover } : null,
-        recentDiary: recent ? { ...recent, cover: recentCover } : null,
-        diaryLoading: false,
-        diaryFailed: false,
-        syncNote: diarySyncLabel(),
-      });
+      const nextToday = today ? { ...today, cover: todayCover } : null;
+      const nextRecent = recent ? { ...recent, cover: recentCover } : null;
+      const nextSyncNote = diarySyncLabel();
+      const unchanged = !this.data.diaryLoading
+        && !this.data.diaryFailed
+        && (this.data.syncNote || "") === nextSyncNote
+        && homeCardSignature(this.data.todayDiary) === homeCardSignature(nextToday)
+        && homeCardSignature(this.data.recentDiary) === homeCardSignature(nextRecent);
+      if (!unchanged) {
+        this.setData({
+          todayDiary: nextToday,
+          recentDiary: nextRecent,
+          diaryLoading: false,
+          diaryFailed: false,
+          syncNote: nextSyncNote,
+        });
+      }
       console.info("voling.performance", { stage: "home_text", ms: Date.now() - started });
       [ { field: "todayDiary", item: today }, { field: "recentDiary", item: recent } ].forEach(async ({ field, item }) => {
         if (!item?.panels?.[0]?.image_url) return;

@@ -27,11 +27,12 @@
 .bookshelf-header {
   position: relative;
   z-index: 1;
-  padding: 8rpx 36rpx 4rpx;
+  padding: 0 0 4rpx;
 }
 
 .header-nav {
-  height: 88rpx;
+  padding-left: 36rpx;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;

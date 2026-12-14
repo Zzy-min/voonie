@@ -48,12 +48,27 @@ function toDateKey(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+const initNav = getNavInfo();
+
+function computeDiariesFingerprint(list: DiaryItem[], syncNote: string): string {
+  const rows = list.map((d) => [
+    d?.id || "",
+    d?.entry_date || "",
+    d?.created_at || "",
+    d?.updated_at || "",
+    d?.title || "",
+    d?.mood || "",
+    d?.panels?.[0]?.image_url || "",
+  ].join("|"));
+  return `${list.length}::${syncNote}::${rows.join(";;")}`;
+}
+
 Page({
   ...homeShareHandlers,
   data: {
-    statusBarHeight: 20,
-    navBarHeight: 44,
-    navRightPadding: 96,
+    statusBarHeight: initNav.statusBarHeight,
+    navBarHeight: initNav.navBarHeight,
+    navRightPadding: initNav.navRightPadding,
     activeView: "calendar" as "calendar" | "bookshelf",
     year: 2026,
     month: 12,
@@ -82,6 +97,7 @@ Page({
   thumbTimer: null as ReturnType<typeof setTimeout> | null,
   stopDiaryUpdates: null as null | (() => void),
   stateKey: "voling_calendar_state",
+  lastDiaryFingerprint: "",
   _initedOnce: false,
 
   onLoad() {
@@ -98,15 +114,16 @@ Page({
     } catch {
       saved = {};
     }
-    this.setData({
-      statusBarHeight: nav.statusBarHeight,
-      navBarHeight: nav.navBarHeight,
-      navRightPadding: nav.navRightPadding,
+    const patch: Record<string, any> = {
       year: Number(saved.year) || now.getFullYear(),
       month: Number(saved.month) || now.getMonth() + 1,
       selectedDate: Number(saved.selectedDate) || now.getDate(),
       todayKey: toDateKey(now),
-    });
+    };
+    if (this.data.statusBarHeight !== nav.statusBarHeight) patch.statusBarHeight = nav.statusBarHeight;
+    if (this.data.navBarHeight !== nav.navBarHeight) patch.navBarHeight = nav.navBarHeight;
+    if (this.data.navRightPadding !== nav.navRightPadding) patch.navRightPadding = nav.navRightPadding;
+    this.setData(patch);
     this.generateCalendar();
     this.fetchDiaries();
   },
@@ -161,6 +178,7 @@ Page({
       this.renderRevision += 1;
       this.bookRevision += 1;
       this.diariesScope = scope;
+      this.lastDiaryFingerprint = "";
       this.allDiaries = [];
       this.diariesByDate = {};
       this.generateCalendar();
@@ -174,6 +192,7 @@ Page({
       });
     }
     if (!getAccessToken()) {
+      this.lastDiaryFingerprint = "";
       this.setData({ loading: false, failed: false, booksEmpty: true });
       return;
     }
@@ -184,7 +203,21 @@ Page({
     try {
       const list = await listDiaries();
       if (scope !== getSessionScope() || revision !== this.fetchRevision) return;
-      this.allDiaries = Array.isArray(list) ? list : [];
+      const safeList = Array.isArray(list) ? list : [];
+      const syncNote = diarySyncLabel();
+      const fingerprint = computeDiariesFingerprint(safeList, syncNote);
+      if (
+        hasExisting
+        && scope === this.diariesScope
+        && fingerprint === this.lastDiaryFingerprint
+        && (this.data.calendarDays || []).length > 0
+        && !this.data.loading
+        && !this.data.failed
+      ) {
+        return;
+      }
+      this.lastDiaryFingerprint = fingerprint;
+      this.allDiaries = safeList;
       const map: Record<string, DiaryItem[]> = {};
       for (const d of this.allDiaries) {
         if (!d) continue;
@@ -198,13 +231,14 @@ Page({
         "全部",
         ...Array.from(new Set(this.allDiaries.map((item) => item?.mood).filter(Boolean) as string[])),
       ];
-      this.setData({ emotionFilters, syncNote: diarySyncLabel() });
+      this.setData({ emotionFilters, syncNote });
       this.generateCalendar();
       this.renderTodayMemories();
       this.renderBooks();
     } catch (e) {
       if (scope !== getSessionScope() || revision !== this.fetchRevision) return;
       console.warn("Diary hub load failed:", e);
+      this.lastDiaryFingerprint = "";
       this.renderRevision += 1;
       this.setData({ loading: false, failed: true, dayMemories: [], books: [], booksEmpty: true });
     }
