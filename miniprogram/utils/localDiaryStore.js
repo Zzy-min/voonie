@@ -60,11 +60,12 @@ function createLocalDiaryStore(storage) {
         items[diary.id] = previous && (previous.edit_version || 0) > (diary.edit_version || 0) ? previous : diary;
       }
       // Preserve locally saved diaries (and their pins) that have not yet appeared in a stale list response.
-      const extraIds = [];
+      const extraIds = [], now = Date.now();
       for (const id of Object.keys(localIds)) {
-        if (!items[id] && state.items[id]) {
+        const saved = localIds[id] === true ? state.savedAt : localIds[id];
+        if (!items[id] && state.items[id] && Number.isFinite(saved) && now >= saved && now - saved < 60000) {
           items[id] = state.items[id];
-          nextLocalIds[id] = localIds[id];
+          nextLocalIds[id] = saved;
           extraIds.push(id);
         }
       }
@@ -80,7 +81,7 @@ function createLocalDiaryStore(storage) {
       if (previous && (previous.edit_version || 0) > (diary.edit_version || 0)) return true;
       state.items[diary.id] = diary;
       state.localIds = state.localIds || {};
-      state.localIds[diary.id] = true;
+      state.localIds[diary.id] = Date.now();
       if (!state.ids.includes(diary.id)) state.ids.unshift(diary.id);
       return write(scope, state);
     },

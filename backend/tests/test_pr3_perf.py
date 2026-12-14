@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from io import BytesIO
 from PIL import Image
 import pytest
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from voonie.backend.app.core.config import Settings
@@ -77,4 +78,22 @@ async def test_memory_service_fts5_pre_filter_matches_entries(tmp_path):
         hits = await svc.search(db, user.id, "咖啡馆喝拿铁", now=datetime(2026, 12, 13, tzinfo=timezone.utc))
         assert len(hits) >= 1
         assert "咖啡馆" in hits[0].summary
+        await db.commit()
+        original = await svc._fts_candidate_keys(db, user.id, {"咖啡"})
+        assert original and len(original) == 1
+        fresh = DiaryEntry(user_id=user.id, local_id="fresh", entry_date=datetime.now(timezone.utc),
+                           timezone="Asia/Shanghai", input_type="text", redacted_text="咖啡馆新店", status="confirmed")
+        db.add(fresh)
+        await db.commit()
+        assert any("新店" in h.summary for h in await svc.search(db, user.id, "咖啡馆"))
+        fresh.redacted_text = "咖啡馆换址"
+        await db.commit()
+        assert await svc._fts_candidate_keys(db, user.id, {"换址"}) == {f"entry:{fresh.id}"}
+        await db.delete(fresh)
+        await db.commit()
+        assert await svc._fts_candidate_keys(db, user.id, {"咖啡", "换址"}) == original
+        await db.delete(user)
+        await db.commit()
+        for table in ("diary_search_fts", "diary_fts_map", "diary_fts_dirty", "diary_fts_ready_v2"):
+            assert await db.scalar(text(f"SELECT count(*) FROM {table}")) == 0
     await engine.dispose()

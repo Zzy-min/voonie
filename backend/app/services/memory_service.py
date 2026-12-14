@@ -4,7 +4,8 @@ from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from voonie.backend.app.db.models import DiaryArtifact, DiaryEntry, Job, MemoryItem, User
@@ -81,74 +82,106 @@ class MemoryService:
         safe_terms = [t for t in safe_terms if t]
         if not safe_terms:
             return None
-        try:
-            await db.execute(
-                text(
-                    "CREATE VIRTUAL TABLE IF NOT EXISTS diary_search_fts "
-                    "USING fts5(item_key UNINDEXED, user_id UNINDEXED, token_text)"
-                )
-            )
-            existing_count = await db.scalar(
-                text("SELECT count(*) FROM diary_search_fts WHERE user_id = :uid"),
-                {"uid": user_id},
-            )
-            if not existing_count:
-                rows: list[dict[str, str]] = []
-                entry_rows = (
-                    await db.execute(
-                        select(DiaryEntry.id, DiaryEntry.redacted_text)
-                        .where(DiaryEntry.user_id == user_id, DiaryEntry.status == "confirmed")
-                    )
-                ).all()
-                for eid, rtext in entry_rows:
-                    rows.append({
-                        "k": f"entry:{eid}",
-                        "u": user_id,
-                        "t": " ".join(tokens(rtext or "")),
-                    })
-                art_rows = (
-                    await db.execute(
-                        select(DiaryArtifact.id, DiaryArtifact.entry_id, DiaryArtifact.title, DiaryArtifact.transcript_redacted, DiaryArtifact.emotion_label)
-                        .where(DiaryArtifact.user_id == user_id)
-                    )
-                ).all()
-                for aid, eid, title, tr, emo in art_rows:
-                    key = f"entry:{eid}" if eid else f"artifact:{aid}"
-                    rows.append({
-                        "k": key,
-                        "u": user_id,
-                        "t": " ".join(tokens(f"{title or ''} {tr or ''} {emo or ''}")),
-                    })
-                mem_rows = (
-                    await db.execute(
-                        select(MemoryItem.id, MemoryItem.title, MemoryItem.summary, MemoryItem.emotion)
-                        .where(MemoryItem.user_id == user_id, MemoryItem.artifact_id.is_(None))
-                    )
-                ).all()
-                for mid, title, summary, emo in mem_rows:
-                    rows.append({
-                        "k": f"memory:{mid}",
-                        "u": user_id,
-                        "t": " ".join(tokens(f"{title or ''} {summary or ''} {emo or ''}")),
-                    })
-                if rows:
-                    await db.execute(
-                        text("INSERT INTO diary_search_fts(item_key, user_id, token_text) VALUES (:k, :u, :t)"),
-                        rows,
-                    )
-                else:
-                    return None
-
-            match_expr = " OR ".join(f'"{t}"' for t in safe_terms[:24])
-            matched = (
-                await db.execute(
-                    text("SELECT item_key FROM diary_search_fts WHERE user_id = :uid AND diary_search_fts MATCH :expr"),
-                    {"uid": user_id, "expr": match_expr},
-                )
-            ).scalars().all()
-            return set(matched) if matched else None
-        except Exception:
+        if len(safe_terms) > 24:
             return None
+        try:
+            async with db.begin_nested():
+                await self._sync_index(db, user_id)
+                expr = " OR ".join(f'"{term}"' for term in safe_terms)
+                matches = await db.scalars(text(
+                    "SELECT item_key FROM diary_search_fts WHERE user_id=:uid "
+                    "AND diary_search_fts MATCH :expr LIMIT 401"
+                ), {"uid": user_id, "expr": expr})
+                keys = matches.all()
+                # Preserve semantic fallback and bound SQLite parameter counts.
+                return set(keys) if 0 < len(keys) <= 400 else None
+        except SQLAlchemyError:
+            return None
+
+    async def _sync_index(self, db: AsyncSession, user_id: str) -> None:
+        sources = {"entry": DiaryEntry, "artifact": DiaryArtifact, "memory": MemoryItem}
+        params = {"uid": user_id}
+        if not await db.scalar(text("SELECT 1 FROM sqlite_master WHERE type='table' AND name='diary_fts_ready_v2'")):
+            await db.execute(text("CREATE VIRTUAL TABLE IF NOT EXISTS diary_search_fts "
+                                  "USING fts5(item_key UNINDEXED, user_id UNINDEXED, token_text)"))
+            await db.execute(text("CREATE TABLE IF NOT EXISTS diary_fts_dirty "
+                                  "(uid TEXT, kind TEXT, source_id TEXT, PRIMARY KEY(uid,kind,source_id))"))
+            await db.execute(text("CREATE TABLE IF NOT EXISTS diary_fts_map "
+                                  "(rid INTEGER PRIMARY KEY, uid TEXT, kind TEXT, source_id TEXT, "
+                                  "UNIQUE(uid,kind,source_id))"))
+            # Queue identifiers only. Tokenization remains identical to ranking.
+            for kind, model in sources.items():
+                for event, refs in (("insert", ["NEW"]), ("update", ["OLD", "NEW"]), ("delete", ["OLD"])):
+                    actions = " ".join(
+                        f"INSERT INTO diary_fts_dirty VALUES ({ref}.user_id, '{kind}', {ref}.id) "
+                        "ON CONFLICT DO NOTHING;" for ref in refs
+                    )
+                    await db.execute(text(
+                        f"CREATE TRIGGER IF NOT EXISTS diary_fts_{kind}_{event} "
+                        f"AFTER {event} ON {model.__tablename__} BEGIN {actions} END"
+                    ))
+            await db.execute(text("CREATE TABLE IF NOT EXISTS diary_fts_ready_v2 (uid TEXT PRIMARY KEY)"))
+            await db.execute(text(
+                "CREATE TRIGGER IF NOT EXISTS diary_fts_remove_user AFTER DELETE ON users BEGIN "
+                "DELETE FROM diary_search_fts WHERE user_id=OLD.id; "
+                "DELETE FROM diary_fts_map WHERE uid=OLD.id; "
+                "DELETE FROM diary_fts_dirty WHERE uid=OLD.id; "
+                "DELETE FROM diary_fts_ready_v2 WHERE uid=OLD.id; END"
+            ))
+
+        ready = await db.scalar(text("SELECT 1 FROM diary_fts_ready_v2 WHERE uid=:uid"), params)
+        if ready and not await db.scalar(text("SELECT 1 FROM diary_fts_dirty WHERE uid=:uid LIMIT 1"), params):
+            return
+        # Acquire the writer before taking the dirty set so a concurrent edit
+        # cannot be acknowledged without indexing its contents.
+        await db.execute(text("INSERT OR IGNORE INTO diary_fts_ready_v2 VALUES (:uid)"), params)
+        if not ready:
+            await db.execute(text("DELETE FROM diary_search_fts WHERE user_id=:uid"), params)
+        else:
+            await db.execute(text(
+                "DELETE FROM diary_search_fts WHERE rowid IN (SELECT -m.rid FROM diary_fts_dirty d "
+                "CROSS JOIN diary_fts_map m ON m.uid=d.uid AND m.kind=d.kind AND m.source_id=d.source_id "
+                "WHERE d.uid=:uid)"
+            ), params)
+            await db.execute(text(
+                "DELETE FROM diary_fts_map WHERE (uid,kind,source_id) IN "
+                "(SELECT uid,kind,source_id FROM diary_fts_dirty WHERE uid=:uid)"
+            ), params)
+        for kind, model in sources.items():
+            stmt = select(model).where(model.user_id == user_id).execution_options(populate_existing=True)
+            if ready:
+                pending = text("SELECT source_id FROM diary_fts_dirty WHERE uid=:uid AND kind=:kind")
+                args = {**params, "kind": kind}
+                stmt = stmt.where(model.id.in_(pending.bindparams(**args)))
+            stream = await db.stream_scalars(stmt.execution_options(yield_per=100))
+            async for batch in stream.partitions(100):
+                rows = []
+                for item in batch:
+                    if kind == "entry":
+                        if item.status != "confirmed":
+                            continue
+                        label = item.emotion_json.get("label", "记录") if isinstance(item.emotion_json, dict) else "记录"
+                        content = f"{item.redacted_text} {label}"
+                    elif kind == "artifact":
+                        content = f"{item.title} {item.transcript_redacted or item.companion_note} {item.emotion_label}"
+                    else:
+                        if item.artifact_id:
+                            continue
+                        content = f"{item.title} {item.summary} {' '.join(item.tags_json or [])} {item.emotion}"
+                    rows.append({"key": f"{kind}:{item.id}", "uid": user_id, "kind": kind,
+                                 "id": item.id, "tokens": " ".join(tokens(content))})
+                if rows:
+                    # Legacy FTS rows use positive automatic IDs. Reserve negative
+                    # rowids for the new mapping so no legacy row can collide.
+                    await db.execute(text(
+                        "INSERT INTO diary_fts_map(uid,kind,source_id) VALUES (:uid,:kind,:id)"
+                    ), rows)
+                    await db.execute(text(
+                        "INSERT INTO diary_search_fts(rowid,item_key,user_id,token_text) "
+                        "SELECT -rid,:key,:uid,:tokens FROM diary_fts_map "
+                        "WHERE uid=:uid AND kind=:kind AND source_id=:id"
+                    ), rows)
+        await db.execute(text("DELETE FROM diary_fts_dirty WHERE uid=:uid"), params)
 
     async def search(
         self,
@@ -224,12 +257,15 @@ class MemoryService:
             .order_by(DiaryArtifact.created_at.desc(), DiaryArtifact.id)
             .execution_options(yield_per=100)
         )
+        if fts_keys is not None:
+            entry_ids = [k[6:] for k in fts_keys if k.startswith("entry:")]
+            artifact_ids = [k[9:] for k in fts_keys if k.startswith("artifact:")]
+            artifact_stmt = artifact_stmt.where(or_(DiaryArtifact.id.in_(artifact_ids),
+                                                     DiaryArtifact.entry_id.in_(entry_ids)))
         async for a, entry in await db.stream(artifact_stmt):
             if a.entry_id and (entry is None or entry.status != "confirmed"):
                 continue
             cand_key = f"entry:{entry.id}" if entry else f"artifact:{a.id}"
-            if fts_keys is not None and cand_key not in fts_keys:
-                continue
             summary = (entry.redacted_text if entry else None) or a.transcript_redacted or a.companion_note or a.title or ""
             offer({"title": a.title or "绘本日记", "summary": summary,
                    "emotion": a.emotion_label or "记录",
@@ -240,6 +276,8 @@ class MemoryService:
         entry_stmt = (select(DiaryEntry)
                       .where(DiaryEntry.user_id == user_id, DiaryEntry.status == "confirmed")
                       .order_by(DiaryEntry.entry_date.desc(), DiaryEntry.id).execution_options(yield_per=100))
+        if fts_keys is not None:
+            entry_stmt = entry_stmt.where(DiaryEntry.id.in_(entry_ids))
         async for e in await db.stream_scalars(entry_stmt):
             text_val = e.redacted_text or ""
             emotion = e.emotion_json.get("label", "记录") if isinstance(e.emotion_json, dict) else "记录"
@@ -252,6 +290,8 @@ class MemoryService:
 
         memory_stmt = (select(MemoryItem).where(MemoryItem.user_id == user_id)
                        .order_by(MemoryItem.happened_on.desc(), MemoryItem.id).execution_options(yield_per=100))
+        if fts_keys is not None:
+            memory_stmt = memory_stmt.where(MemoryItem.id.in_([k[7:] for k in fts_keys if k.startswith("memory:")]))
         async for m in await db.stream_scalars(memory_stmt):
             # Derived memories must not duplicate (or resurrect) their source diary.
             if m.artifact_id:

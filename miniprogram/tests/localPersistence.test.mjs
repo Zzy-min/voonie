@@ -5,6 +5,47 @@ import { loadMiniProgram } from './helpers/loadMiniProgram.mjs';
 const require = createRequire(import.meta.url);
 const { createLocalDiaryStore } = require('../utils/localDiaryStore.js');
 const { createLocalMediaStore } = require('../utils/localMediaStore.js');
+test('stale lists protect a new copy for only 60 seconds', (t) => {
+  const {wx}=setup(), store=createLocalDiaryStore(wx);
+  let now=100000;
+  t.mock.method(Date, 'now', () => now);
+  store.save('a',{id:'new'}); store.pin('a','new',true);
+  now+=59999; store.saveList('a',[]);
+  assert.equal(store.list('a').length,1);
+  now++; store.saveList('a',[]);
+  assert.deepEqual(store.list('a'),[]);
+  assert.equal(store.isPinned('a','new'),false);
+});
+
+test('media hot reads skip deserialization and failed writes do not replace the cache', () => {
+  const {wx,files,faults,storage}=setup();
+  let reads=0;
+  wx.getStorageSync=k=>{reads++; return structuredClone(storage.get(k));};
+  files.set('/user/media-a','abcd');
+  const media=createLocalMediaStore(wx);
+  media.register('a','u','/user/media-a',4);
+  const baseline=reads;
+  assert.ok(media.has('a','u')); assert.ok(media.has('a','u'));
+  assert.equal(reads,baseline);
+  faults.storage=true;
+  assert.equal(media.register('a','v','/user/media-a',4),false);
+  assert.equal(media.has('a','v'),false);
+});
+
+test('invalid list elements and failed note updates preserve saved copies',async()=>{
+  const {load,calls}=setup(), api=load();
+  api.localDiaryStore.saveList('a',[{id:'note-x',title:'before'}]);
+  const list=api.listDiaries(true);
+  await flush();
+  calls.shift().success({statusCode:200,data:[{}]});
+  assert.equal((await list)[0].title,'before');
+  const update=api.updateDiary('note-x',{title:'after',content:'new',expected_version:1});
+  await flush();
+  calls.shift().success({statusCode:404,data:{}});
+  await assert.rejects(update);
+  assert.equal(api.localDiaryStore.get('a','note-x').title,'before');
+});
+
 function setup() {
   const storage = new Map([['voonie_access_token','token'], ['voling_session_user','a']]), files = new Map(), calls = [];
   const faults = { disk: false, storage: false };

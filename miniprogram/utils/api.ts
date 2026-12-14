@@ -446,7 +446,7 @@ export async function startGuestSession(): Promise<UserProfile> {
   const deviceSecret = wx.getStorageSync(GUEST_DEVICE_SECRET_KEY) as string;
   const result: any = await request("/api/v1/auth/device", {
     method: "POST",
-    data: { device_id: deviceId, device_secret: deviceSecret || undefined, app_version: "1.0.2" },
+    data: { device_id: deviceId, device_secret: deviceSecret || undefined, app_version: "1.0.6" },
   });
   if (result.device_secret) wx.setStorageSync(GUEST_DEVICE_SECRET_KEY, result.device_secret);
   setTokens(result.access_token, result.refresh_token);
@@ -1131,16 +1131,23 @@ function refreshDiaries(scope: string): Promise<DiaryItem[]> {
 
 async function fetchDiaryList(): Promise<DiaryItem[]> {
   const raw = await request<RawComicDiary[]>("/api/v1/diaries");
+  function validated(rows: RawComicDiary[]) {
+    const items = rows.map(mapDiary);
+    if (items.some(item => typeof item.id !== "string" || !item.id.trim())) {
+      throw new ApiError(0, "invalid_diary_list", "日记列表不完整，请稍后重试");
+    }
+    return items;
+  }
   if (Array.isArray(raw)) {
-    return raw.map(mapDiary);
+    return validated(raw);
   }
   if (raw && typeof raw === "object") {
     const candidate = (raw as any).diaries || (raw as any).items || (raw as any).data;
     if (Array.isArray(candidate)) {
-      return candidate.map(mapDiary);
+      return validated(candidate);
     }
   }
-  return [];
+  throw new ApiError(0, "invalid_diary_list", "日记列表格式异常，请稍后重试");
 }
 
 export async function getDiaryDetail(id: string, force = false): Promise<DiaryItem> {
@@ -1199,27 +1206,7 @@ export async function updateDiary(
   payload: { title: string; content: string; expected_version: number }
 ): Promise<DiaryItem> {
   const scope = getSessionScope();
-  let raw: RawComicDiary;
-  try {
-    raw = await request<RawComicDiary>(`/api/v1/diaries/${id}`, { method: "PUT", data: payload });
-  } catch (err: any) {
-    const local = localDiaryStore.get(scope, id) as DiaryItem | null;
-    if (id.startsWith("note-") && local && err?.status === 404) {
-      const updated: DiaryItem = {
-        ...local,
-        title: payload.title,
-        full_content: payload.content,
-        summary: payload.content.replace(/\s+/g, " ").trim().slice(0, 80),
-        edit_version: (local.edit_version || 1) + 1,
-        updated_at: nowIsoDate(),
-      };
-      invalidateDiaryCache();
-      localDiaryStore.save(scope, updated);
-      notifyDiaryUpdate(scope, id);
-      return updated;
-    }
-    throw err;
-  }
+  const raw = await request<RawComicDiary>(`/api/v1/diaries/${id}`, { method: "PUT", data: payload });
   if (scope !== getSessionScope()) throw new ApiError(0, "stale_session", "账号已切换");
   invalidateDiaryCache();
   const diary = mapDiary(raw);

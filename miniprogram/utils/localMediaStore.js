@@ -11,30 +11,33 @@ function createLocalMediaStore(storage) {
     return segments.every((seg) => seg && seg !== "." && seg !== "..");
   };
   const indexCache = new Map();
-  function read(scope) {
+  function read(scope, refresh = false) {
     if (!scope) return {};
     try {
+      if (refresh) indexCache.delete(scope);
+      if (indexCache.has(scope)) return JSON.parse(JSON.stringify(indexCache.get(scope)));
       const value = storage.getStorageSync(key(scope));
-      const cached = indexCache.get(scope);
-      if (cached && cached.raw === value) return JSON.parse(JSON.stringify(cached.parsed));
       if (!value || typeof value !== "object" || Array.isArray(value)) return {};
       const parsed = Object.fromEntries(Object.entries(JSON.parse(JSON.stringify(value))).filter(([url, item]) =>
         item && item.url === url && safePath(item.path) && Number.isFinite(item.bytes) && item.bytes > 0));
-      indexCache.set(scope, { raw: value, parsed: JSON.parse(JSON.stringify(parsed)) });
+      indexCache.set(scope, JSON.parse(JSON.stringify(parsed)));
       return parsed;
     } catch { return {}; }
   }
   function write(scope, index) {
-    indexCache.set(scope, { raw: index, parsed: JSON.parse(JSON.stringify(index)) });
-    try { storage.setStorageSync(key(scope), index); return true; } catch { return false; }
+    try {
+      storage.setStorageSync(key(scope), index);
+      indexCache.set(scope, JSON.parse(JSON.stringify(index)));
+      return true;
+    } catch { indexCache.delete(scope); return false; }
   }
   function bytes(path) {
     try { return Number(storage.getFileSystemManager().statSync(path).size) || 0; } catch { return 0; }
   }
   return {
-    entries(scope) { return Object.values(read(scope)); },
+    entries(scope) { return Object.values(read(scope, true)); },
     has(scope, url) {
-      const item = read(scope)[url];
+      const item = (indexCache.get(scope) || read(scope))[url];
       return Boolean(item && item.verified && safePath(item.path) && bytes(item.path) === item.bytes && item.bytes > 0);
     },
     register(scope, url, path, size, pinned = false) {
@@ -53,7 +56,7 @@ function createLocalMediaStore(storage) {
       return write(scope, index);
     },
     trim(scope, budget = DEFAULT_BUDGET, keep = []) {
-      const index = read(scope), protectedPaths = new Set(keep);
+      const index = read(scope, true), protectedPaths = new Set(keep);
       const fixed = Object.values(index).filter((item) => item.pinned).reduce((sum, item) => sum + item.bytes, 0);
       let total = Object.values(index).filter((item) => !item.pinned).reduce((sum, item) => sum + item.bytes, 0), removed = 0;
       const candidates = Object.entries(index).filter(([, item]) => item.verified && !item.pinned && !protectedPaths.has(item.path)).sort((a, b) => a[1].lastUsed - b[1].lastUsed);
