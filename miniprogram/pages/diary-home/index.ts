@@ -177,7 +177,10 @@ Page({
       this.setData({ loading: false, failed: false, booksEmpty: true });
       return;
     }
-    this.setData({ loading: true, failed: false });
+    const hasExisting = scope === this.diariesScope && this.allDiaries.length > 0;
+    if (!hasExisting) {
+      this.setData({ loading: true, failed: false });
+    }
     try {
       const list = await listDiaries();
       if (scope !== getSessionScope() || revision !== this.fetchRevision) return;
@@ -234,6 +237,12 @@ Page({
 
   generateCalendar(patch: { year?: number; month?: number; selectedDate?: number } = {}, publish = true) {
     const { year, month, selectedDate } = { ...this.data, ...patch };
+    const prevCovers = new Map<string, string>();
+    if (this.diariesScope === getSessionScope()) {
+      for (const item of this.data.calendarDays || []) {
+        if (item?.id && item.cover) prevCovers.set(item.id, item.cover);
+      }
+    }
     const first = new Date(year, month - 1, 1);
     const startWeekday = first.getDay();
     const daysInMonth = new Date(year, month, 0).getDate();
@@ -255,15 +264,16 @@ Page({
 
     for (let d = 1; d <= daysInMonth; d++) {
       const key = `${year}-${pad(month)}-${pad(d)}`;
+      const cellId = `cur-${key}`;
       const diaries = this.diariesByDate[key] || [];
       cells.push({
-        id: `cur-${key}`,
+        id: cellId,
         day: d,
         lunar: "",
         isCurrentMonth: true,
         isSelected: d === selectedDate,
         hasDiary: diaries.length > 0,
-        cover: "",
+        cover: diaries.length > 0 ? (prevCovers.get(cellId) || "") : "",
       });
     }
 
@@ -321,6 +331,7 @@ Page({
           || this.data.year !== year
           || this.data.month !== month
           || this.data.calendarDays[idx]?.id !== cell.id
+          || this.data.calendarDays[idx]?.cover === thumb
         ) {
           return;
         }
@@ -355,12 +366,20 @@ Page({
       new Date(b.entry_date || b.created_at || 0).getTime() - new Date(a.entry_date || a.created_at || 0).getTime()
     );
     const placeholder = this.data.coverPlaceholder;
+    const prevImages = new Map<string, string>();
+    if (scope === this.diariesScope) {
+      for (const item of this.data.dayMemories || []) {
+        if (item?.id && item.image_url && item.image_url !== placeholder) {
+          prevImages.set(item.id, item.image_url);
+        }
+      }
+    }
     const mem: DayMemory[] = diaries.map((d) => ({
       id: d.id,
       title: d.title || "未命名手帐",
       mood: d.mood || "平静",
       time: this.formatTime(d.created_at),
-      image_url: placeholder,
+      image_url: prevImages.get(d.id) || placeholder,
       summary: (d.full_content || d.summary || "").replace(/\s+/g, " ").slice(0, 68),
       imageCount: Array.isArray(d.panels) ? d.panels.filter((panel) => panel.image_url).length : 0,
     }));
@@ -380,6 +399,7 @@ Page({
             || revision !== this.renderRevision
             || key !== selected
             || this.data.dayMemories[index]?.id !== diary.id
+            || this.data.dayMemories[index]?.image_url === url
           ) {
             return;
           }
@@ -398,11 +418,17 @@ Page({
     const filtered = this.allDiaries.filter((item) =>
       selectedEmotion === "全部" || item.mood === selectedEmotion || item.secondary_mood === selectedEmotion
     );
+    const prevBookImages = new Map<string, string>();
+    if (scope === this.diariesScope) {
+      for (const item of this.data.books || []) {
+        if (item?.id && item.image) prevBookImages.set(item.id, item.image);
+      }
+    }
     const books: ShelfBook[] = filtered.slice(0, 30).map((d) => ({
       id: d.id,
       title: d.title || "未命名手帐",
       mood: d.mood || "开心",
-      image: "",
+      image: prevBookImages.get(d.id) || "",
       date: d.date_label || (d.created_at || "").slice(0, 10),
     }));
     this.setData({ books, booksEmpty: books.length === 0 });
@@ -412,7 +438,12 @@ Page({
       if (!src) return;
       try {
         const image = await authenticatedMediaUrl(thumbnailUrl(src));
-        if (rev === this.bookRevision && scope === getSessionScope() && this.data.books[index]?.id === diary.id) {
+        if (
+          rev === this.bookRevision
+          && scope === getSessionScope()
+          && this.data.books[index]?.id === diary.id
+          && this.data.books[index]?.image !== image
+        ) {
           this.setData({ [`books[${index}].image`]: image });
         }
       } catch {

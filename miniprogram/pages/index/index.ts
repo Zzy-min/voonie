@@ -88,7 +88,12 @@ Page({
       this.homeLoading = false;
       return;
     }
-    this.setData({ diaryLoading: true, diaryFailed: false });
+    const isCold = this.homeScope !== scope || (!this.data.todayDiary && !this.data.recentDiary);
+    const prevToday = this.homeScope === scope ? this.data.todayDiary : null;
+    const prevRecent = this.homeScope === scope ? this.data.recentDiary : null;
+    if (isCold) {
+      this.setData({ diaryLoading: true, diaryFailed: false });
+    }
     try {
       const diaries = await listDiaries();
       const safe = Array.isArray(diaries) ? diaries : [];
@@ -99,13 +104,28 @@ Page({
       const today = safe.find((item) => dateKey(item) === todayKey) || null;
       const recent = safe.find((item) => !today || item.id !== today.id) || null;
       if (version !== this.homeRevision || scope !== getSessionScope()) return;
-      this.setData({ todayDiary: today ? { ...today, cover: "" } : null, recentDiary: recent ? { ...recent, cover: "" } : null, diaryLoading: false, syncNote: diarySyncLabel() });
+      const todayCover = today && prevToday && prevToday.id === today.id ? (prevToday.cover || "") : "";
+      const recentCover = recent && prevRecent && prevRecent.id === recent.id ? (prevRecent.cover || "") : "";
+      this.setData({
+        todayDiary: today ? { ...today, cover: todayCover } : null,
+        recentDiary: recent ? { ...recent, cover: recentCover } : null,
+        diaryLoading: false,
+        diaryFailed: false,
+        syncNote: diarySyncLabel(),
+      });
       console.info("voling.performance", { stage: "home_text", ms: Date.now() - started });
       [ { field: "todayDiary", item: today }, { field: "recentDiary", item: recent } ].forEach(async ({ field, item }) => {
         if (!item?.panels?.[0]?.image_url) return;
         try {
           const cover = await authenticatedMediaUrl(thumbnailUrl(item.panels[0].image_url));
-          if (version === this.homeRevision && scope === getSessionScope()) this.setData({ [`${field}.cover`]: cover });
+          if (
+            version === this.homeRevision
+            && scope === getSessionScope()
+            && (this.data as any)[field]?.id === item.id
+            && (this.data as any)[field]?.cover !== cover
+          ) {
+            this.setData({ [`${field}.cover`]: cover });
+          }
         } catch { /* Text remains usable if a cover fails. */ }
       });
     } catch (error) {

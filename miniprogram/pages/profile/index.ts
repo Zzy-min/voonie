@@ -56,10 +56,12 @@ Page({
     if (tab && typeof tab.setSelected === "function") {
       tab.setSelected(3);
     }
-    this.setData({
-      diaryNotifyEnabled: isDiaryReadyNotifyEnabled(),
-      activeCharacterId: (typeof getActiveCharacterId === "function" ? getActiveCharacterId() : "") || "official:xia",
-    });
+    const nextNotify = isDiaryReadyNotifyEnabled();
+    const nextCharId = (typeof getActiveCharacterId === "function" ? getActiveCharacterId() : "") || "official:xia";
+    const patch: Record<string, any> = {};
+    if (this.data.diaryNotifyEnabled !== nextNotify) patch.diaryNotifyEnabled = nextNotify;
+    if (this.data.activeCharacterId !== nextCharId) patch.activeCharacterId = nextCharId;
+    if (Object.keys(patch).length > 0) this.setData(patch);
     this.loadUserData();
   },
 
@@ -78,7 +80,7 @@ Page({
   async refreshUserData() {
     const scope = getSessionScope();
     const loggedIn = Boolean(getAccessToken());
-    this.setData({ loggedIn });
+    if (this.data.loggedIn !== loggedIn) this.setData({ loggedIn });
     const saved = getSavedUser();
     if (saved) this.setData({ nickname: saved.nickname || "小主人", companionDays: saved.companion_days || 0 });
     if (!loggedIn) {

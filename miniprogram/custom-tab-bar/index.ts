@@ -1,35 +1,42 @@
 // custom-tab-bar/index.ts
+function detectIsIOS(): boolean {
+  try {
+    const device = typeof (wx as any).getDeviceInfo === "function"
+      ? (wx as any).getDeviceInfo()
+      : (typeof wx.getSystemInfoSync === "function" ? wx.getSystemInfoSync() : {});
+    return String(device?.platform || "").toLowerCase() === "ios";
+  } catch {
+    return false;
+  }
+}
+
 Component({
   data: {
-    selected: 0,
+    selected: -1,
     hidden: false,
-    isIOS: false,
+    isIOS: detectIsIOS(),
   },
 
   attached() {
     const app = getApp();
     const t = app && app.globalData ? (app.globalData.activeTab != null ? app.globalData.activeTab : 0) : 0;
-    let isIOS = false;
-    try {
-      const device = typeof (wx as any).getDeviceInfo === "function"
-        ? (wx as any).getDeviceInfo()
-        : (typeof wx.getSystemInfoSync === "function" ? wx.getSystemInfoSync() : {});
-      isIOS = String(device?.platform || "").toLowerCase() === "ios";
-    } catch {
-      isIOS = false;
-    }
-    this.setData({ selected: t, isIOS });
+    const isIOS = detectIsIOS();
+    const patch: Record<string, any> = {};
+    if (this.data.selected !== t) patch.selected = t;
+    if (this.data.isIOS !== isIOS) patch.isIOS = isIOS;
+    if (Object.keys(patch).length > 0) this.setData(patch);
   },
 
   methods: {
     switchTab(e: WechatMiniprogram.BaseEvent) {
       const { index, path } = e.currentTarget.dataset;
       const idx = Number(index);
+      if (idx === this.data.selected) return;
       const app = getApp();
       if (app && app.globalData) {
         app.globalData.activeTab = idx;
       }
-      this.setData({ selected: idx });
+      // Do not mutate the leaving page's tab bar state; target page's onShow sets its own active tab.
       wx.switchTab({
         url: path,
       });
@@ -47,11 +54,16 @@ Component({
       if (app && app.globalData) {
         app.globalData.activeTab = idx;
       }
-      this.setData({ selected: idx });
+      if (this.data.selected !== idx) {
+        this.setData({ selected: idx });
+      }
     },
 
     setHidden(hidden: boolean) {
-      this.setData({ hidden: Boolean(hidden) });
+      const next = Boolean(hidden);
+      if (this.data.hidden !== next) {
+        this.setData({ hidden: next });
+      }
     },
   },
 });

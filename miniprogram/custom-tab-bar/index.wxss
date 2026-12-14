@@ -5,6 +5,7 @@
   right: 32rpx;
   bottom: calc(20rpx + env(safe-area-inset-bottom));
   z-index: 999;
+  transform: translateZ(0);
   border-radius: 999rpx;
   /* Android 顺滑高透奶油实体胶囊 */
   background: rgba(255, 253, 248, 0.94);
@@ -43,7 +44,7 @@
   justify-content: center;
   gap: 4rpx;
   color: #9B8A7C;
-  transition: background 180ms ease, color 150ms ease, transform 120ms ease;
+  transition: transform 100ms ease;
 }
 
 .tab-item:active { transform: scale(0.95); }

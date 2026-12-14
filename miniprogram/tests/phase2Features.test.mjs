@@ -659,5 +659,91 @@ test("pages/diary-home enters calendar directly with in-tab bookshelf toggle and
 
   diaryPage.onSwitchView({ currentTarget: { dataset: { view: "bookshelf" } } });
   assert.equal(diaryPage.data.activeView, "bookshelf");
+
+  // Warm onShow refresh should preserve resolved covers without flashing loading=true
+  let diarySetDataCalls = 0;
+  const origDiarySetData = diaryPage.setData.bind(diaryPage);
+  diaryPage.setData = (patch, cb) => {
+    diarySetDataCalls += 1;
+    assert.notEqual(patch.loading, true, "warm refresh should not flash loading spinner");
+    origDiarySetData(patch, cb);
+  };
+  await diaryPage.fetchDiaries();
+  await new Promise((r) => setTimeout(r, 15));
+  await new Promise((r) => setImmediate(r));
+  const day5Warm = diaryPage.data.calendarDays.find((d) => d.isCurrentMonth && d.day === 5);
+  assert.equal(day5Warm?.cover, "/cached/hub1.png?thumb=1");
+  assert.equal(diaryPage.data.books[0]?.image, "/cached/hub1.png?thumb=1");
   diaryPage.onUnload();
+});
+
+test("tab switch does not flicker custom-tab-bar or wipe home covers on warm refresh", async () => {
+  const switched = [];
+  const bar = loadMiniProgram("custom-tab-bar/index.ts", {
+    wx: {
+      getDeviceInfo: () => ({ platform: "ios" }),
+      switchTab: ({ url }) => switched.push(url),
+    },
+    app: { globalData: { activeTab: 0 } },
+  });
+  bar.attached();
+  assert.equal(bar.data.selected, 0);
+
+  let setDataCalls = 0;
+  const origBarSetData = bar.setData.bind(bar);
+  bar.setData = (patch) => {
+    setDataCalls += 1;
+    origBarSetData(patch);
+  };
+  bar.methods.setSelected.call(bar, 0);
+  assert.equal(setDataCalls, 0);
+
+  bar.methods.switchTab.call(bar, { currentTarget: { dataset: { index: "0", path: "/pages/index/index" } } });
+  assert.equal(switched.length, 0);
+
+  bar.methods.switchTab.call(bar, { currentTarget: { dataset: { index: "1", path: "/pages/diary-home/index" } } });
+  assert.deepEqual(switched, ["/pages/diary-home/index"]);
+  // Leaving page's tab bar instance should NOT mutate selected away from 0
+  assert.equal(bar.data.selected, 0);
+  assert.equal(setDataCalls, 0);
+
+  const homePage = loadMiniProgram("pages/index/index.ts", {
+    wx: {
+      getStorageSync: () => undefined,
+      setStorageSync: () => {},
+      showShareMenu: () => {},
+      hideToast: () => {},
+      getWindowInfo: () => ({ statusBarHeight: 20, windowWidth: 375 }),
+      getMenuButtonBoundingClientRect: () => ({ top: 24, height: 32, left: 280 }),
+    },
+    api: {
+      getSessionScope: () => "u-home",
+      getAccessToken: () => "tok",
+      localTimezone: () => "Asia/Shanghai",
+      diaryDateKey: () => "2026-12-14",
+      thumbnailUrl: (u) => `${u}?thumb=1`,
+      authenticatedMediaUrl: async (u) => `/cached${u}`,
+      subscribeDiaryUpdates: () => () => {},
+      diarySyncLabel: () => "",
+      diaryDraftKey: () => "draft",
+      listDiaries: async () => [
+        { id: "d-home-1", title: "今日晴", mood: "开心", entry_date: "2026-12-14", panels: [{ image_url: "/home1.png" }] },
+      ],
+    },
+  });
+  await homePage.loadHomeDiaries();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(homePage.data.todayDiary?.cover, "/cached/home1.png?thumb=1");
+
+  const origHomeSetData = homePage.setData.bind(homePage);
+  homePage.setData = (patch) => {
+    assert.notEqual(patch.diaryLoading, true, "warm home refresh should not flash diaryLoading=true");
+    if (patch.todayDiary) {
+      assert.equal(patch.todayDiary.cover, "/cached/home1.png?thumb=1", "warm refresh should preserve today cover");
+    }
+    origHomeSetData(patch);
+  };
+  await homePage.loadHomeDiaries();
+  await new Promise((r) => setImmediate(r));
+  homePage.onUnload();
 });
