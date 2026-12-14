@@ -57,9 +57,10 @@ Page({
     }
     // 检查本地是否有草稿
     const draft = wx.getStorageSync(diaryDraftKey());
-    this.setData({
-      hasDraft: Boolean(draft && (draft.text || draft.audioPath)),
-    });
+    const nextHasDraft = Boolean(draft && (draft.text || draft.audioPath));
+    if (this.data.hasDraft !== nextHasDraft) {
+      this.setData({ hasDraft: nextHasDraft });
+    }
     this.loadHomeDiaries();
   },
 
@@ -142,9 +143,10 @@ Page({
     const date = now.getDate();
     const days = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
     const dayStr = days[now.getDay()];
-    this.setData({
-      currentDateStr: `${month}月${date}日 · ${dayStr}`,
-    });
+    const nextDateStr = `${month}月${date}日 · ${dayStr}`;
+    if (this.data.currentDateStr !== nextDateStr) {
+      this.setData({ currentDateStr: nextDateStr });
+    }
   },
 
   onDogTap() {

@@ -5,7 +5,6 @@
   right: 32rpx;
   bottom: calc(20rpx + env(safe-area-inset-bottom));
   z-index: 999;
-  transform: translateZ(0);
   border-radius: 999rpx;
   /* Android 顺滑高透奶油实体胶囊 */
   background: rgba(255, 253, 248, 0.94);
@@ -13,16 +12,14 @@
   box-shadow: 0 14rpx 36rpx rgba(62, 48, 38, 0.12), inset 0 2rpx 4rpx rgba(255, 255, 255, 0.9);
 }
 
-/* iOS 液态玻璃折射磨砂质感 */
+/* iOS 稳定高光奶油胶囊（避开磨砂滤镜切页重采样闪烁） */
 .tab-bar-container.glass-ios {
-  background: rgba(255, 253, 248, 0.62);
-  -webkit-backdrop-filter: blur(24px) saturate(185%);
-  backdrop-filter: blur(24px) saturate(185%);
-  border: 1.5rpx solid rgba(255, 255, 255, 0.85);
+  background: linear-gradient(180deg, rgba(255, 254, 251, 0.96) 0%, rgba(252, 247, 239, 0.94) 100%);
+  border: 1.5rpx solid rgba(255, 255, 255, 0.92);
   box-shadow:
     0 16rpx 40rpx rgba(62, 48, 38, 0.10),
-    inset 0 2rpx 6rpx rgba(255, 255, 255, 0.95),
-    inset 0 -2rpx 6rpx rgba(194, 103, 65, 0.06);
+    inset 0 2rpx 6rpx rgba(255, 255, 255, 0.96),
+    inset 0 -2rpx 6rpx rgba(194, 103, 65, 0.05);
 }
 
 .tab-bar {
@@ -54,6 +51,7 @@
 }
 
 .tab-icon {
+  position: relative;
   width: 40rpx;
   height: 40rpx;
   display: flex;
@@ -62,9 +60,24 @@
 }
 
 .tab-icon-img {
+  position: absolute;
+  left: 1rpx;
+  top: 1rpx;
   width: 38rpx;
   height: 38rpx;
   display: block;
+}
+
+.tab-icon-img.icon-active {
+  opacity: 0;
+}
+
+.tab-item.active .tab-icon-img.icon-default {
+  opacity: 0;
+}
+
+.tab-item.active .tab-icon-img.icon-active {
+  opacity: 1;
 }
 
 .tab-label {

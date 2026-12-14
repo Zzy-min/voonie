@@ -746,4 +746,10 @@ test("tab switch does not flicker custom-tab-bar or wipe home covers on warm ref
   await homePage.loadHomeDiaries();
   await new Promise((r) => setImmediate(r));
   homePage.onUnload();
+
+  const tabBarWxss = fs.readFileSync(path.join(root, "custom-tab-bar/index.wxss"), "utf8");
+  const tabBarWxml = fs.readFileSync(path.join(root, "custom-tab-bar/index.wxml"), "utf8");
+  assert.equal(/backdrop-filter/i.test(tabBarWxss), false, "custom-tab-bar must avoid backdrop-filter to prevent iOS WKWebView flicker");
+  assert.match(tabBarWxml, /icon-default/);
+  assert.match(tabBarWxml, /icon-active/);
 });

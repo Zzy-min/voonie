@@ -23,10 +23,10 @@
   "__usePrivacyCheck__": true,
   "window": {
     "backgroundTextStyle": "dark",
-    "navigationBarBackgroundColor": "#FAF7F0",
+    "navigationBarBackgroundColor": "#FFF9F1",
     "navigationBarTitleText": "Voling 日记",
     "navigationBarTextStyle": "black",
-    "backgroundColor": "#FAF7F0"
+    "backgroundColor": "#FFF9F1"
   },
   "networkTimeout": {
     "request": 25000,

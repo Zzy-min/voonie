@@ -10,9 +10,19 @@ function detectIsIOS(): boolean {
   }
 }
 
+function getInitialTab(): number {
+  try {
+    const app = typeof getApp === "function" ? getApp<{ globalData?: { activeTab?: number } }>() : undefined;
+    const idx = app?.globalData?.activeTab;
+    return typeof idx === "number" && idx >= 0 ? idx : 0;
+  } catch {
+    return 0;
+  }
+}
+
 Component({
   data: {
-    selected: -1,
+    selected: getInitialTab(),
     hidden: false,
     isIOS: detectIsIOS(),
   },
