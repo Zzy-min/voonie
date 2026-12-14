@@ -600,3 +600,65 @@ test("final UI spec contracts across bookshelf, record, pet, calendar, and profi
   assert.equal(profilePage.data.activeCharacterId, "official:chen");
   assert.deepEqual(selectedChars, ["official:chen"]);
 });
+
+test("pages/diary-home enters calendar directly with in-tab bookshelf toggle and zero double padding", async () => {
+  for (const rel of [
+    "pages/index/index.json",
+    "pages/diary-home/index.json",
+    "pages/profile/index.json",
+    "pages/calendar/index.json",
+    "pages/bookshelf/index.json",
+    "pages/record/index.json",
+  ]) {
+    const cfg = JSON.parse(fs.readFileSync(path.join(root, rel), "utf8"));
+    assert.equal(cfg.disableScroll, true, `${rel} should enable disableScroll`);
+  }
+
+  for (const rel of [
+    "pages/index/index.wxss",
+    "pages/profile/index.wxss",
+    "pages/diary-home/index.wxss",
+    "pages/calendar/index.wxss",
+    "pages/bookshelf/index.wxss",
+  ]) {
+    const wxss = fs.readFileSync(path.join(root, rel), "utf8");
+    assert.ok(wxss.includes("height: 100vh"), `${rel} should lock height: 100vh`);
+    assert.ok(wxss.includes("padding-bottom: 0"), `${rel} should clear outer padding-bottom: 0`);
+  }
+
+  const diaryPage = loadMiniProgram("pages/diary-home/index.ts", {
+    wx: {
+      getStorageSync: () => ({ year: 2026, month: 10, selectedDate: 5 }),
+      setStorageSync: () => {},
+      showShareMenu: () => {},
+      getWindowInfo: () => ({ statusBarHeight: 20, windowWidth: 375 }),
+      getMenuButtonBoundingClientRect: () => ({ top: 24, height: 32, left: 280 }),
+    },
+    api: {
+      getSessionScope: () => "u-hub",
+      getAccessToken: () => "tok",
+      thumbnailUrl: (u) => `${u}?thumb=1`,
+      authenticatedMediaUrl: async (u) => `/cached${u}`,
+      subscribeDiaryUpdates: () => () => {},
+      diarySyncLabel: () => "",
+      listDiaries: async () => [
+        { id: "d-hub-1", title: "十月秋风", mood: "开心", entry_date: "2026-10-05", panels: [{ image_url: "/hub1.png" }] },
+      ],
+    },
+  });
+  const applySetData = diaryPage.setData.bind(diaryPage);
+  diaryPage.setData = (patch, cb) => { applySetData(patch); cb?.(); };
+  diaryPage.onLoad();
+  await new Promise((r) => setTimeout(r, 20));
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(diaryPage.data.activeView, "calendar");
+  assert.equal(diaryPage.data.dayMemories[0]?.id, "d-hub-1");
+  const day5 = diaryPage.data.calendarDays.find((d) => d.isCurrentMonth && d.day === 5);
+  assert.equal(day5?.cover, "/cached/hub1.png?thumb=1");
+  assert.equal(diaryPage.data.books[0]?.id, "d-hub-1");
+
+  diaryPage.onSwitchView({ currentTarget: { dataset: { view: "bookshelf" } } });
+  assert.equal(diaryPage.data.activeView, "bookshelf");
+  diaryPage.onUnload();
+});

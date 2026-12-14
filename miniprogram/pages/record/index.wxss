@@ -32,10 +32,11 @@
 
 .record-body {
   flex: 1;
+  height: 0;
   min-height: 0;
   position: relative;
   z-index: 1;
-  padding: 28rpx 36rpx 24rpx;
+  padding: 12rpx 36rpx 24rpx;
   box-sizing: border-box;
 }
 

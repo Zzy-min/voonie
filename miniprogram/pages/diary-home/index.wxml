@@ -1,49 +1,148 @@
+<!-- pages/diary-home/index.wxml -->
 <view class="voonie-page diary-page">
-  <view class="diary-header" style="padding-top: {{statusBarHeight}}px;">
+  <image class="diary-hub-bg" src="/assets/images/ui/ui-bg-calendar.png" mode="aspectFill" />
+
+  <view class="diary-hub-header" style="padding-top: {{statusBarHeight}}px;">
     <view class="header-nav" style="height: {{navBarHeight}}px; padding-right: {{navRightPadding}}px;">
-      <view><text class="page-title">日记</text><text class="page-sub">Vonnie 帮你留住了这些日子</text></view>
+      <view class="header-spacer"></view>
+      <view class="page-title-box">
+        <text class="page-title">{{activeView === 'bookshelf' ? '我的书架' : '回忆时光'}}</text>
+      </view>
+      <view class="search-btn" bindtap="onSearchClick">
+        <image class="search-icon-svg" src="/assets/icons/icon-search.svg" mode="aspectFit" />
+      </view>
+    </view>
+
+    <!-- 双段切换胶囊（回忆日历 | 我的书架） -->
+    <view class="hub-segment">
+      <view class="seg-item {{activeView === 'calendar' ? 'active' : ''}}" data-view="calendar" bindtap="onSwitchView">回忆日历</view>
+      <view class="seg-item {{activeView === 'bookshelf' ? 'active' : ''}}" data-view="bookshelf" bindtap="onSwitchView">我的书架</view>
     </view>
   </view>
 
-  <scroll-view class="diary-scroll" scroll-y>
-    <view class="module-links">
-      <view class="module-link" bindtap="onOpenEmotion">
-        <image src="/assets/icons/icon-star.svg" mode="aspectFit" />
-        <view><text class="module-title">情绪</text><text class="module-copy">按心情查看日记</text></view><text class="arrow">›</text>
-      </view>
-      <view class="module-link" bindtap="onOpenCalendar">
-        <image src="/assets/icons/tab-bookshelf.svg" mode="aspectFit" />
-        <view><text class="module-title">回忆日历</text><text class="module-copy">按日期找回记录</text></view><text class="arrow">›</text>
-      </view>
-      <view class="module-link" bindtap="onOpenBookshelf">
-        <image src="/assets/icons/icon-bookshelf.svg" mode="aspectFit" />
-        <view><text class="module-title">全部日记与绘本</text><text class="module-copy">浏览完整记录</text></view><text class="arrow">›</text>
-      </view>
-    </view>
+  <scroll-view class="diary-hub-scroll" scroll-y enhanced show-scrollbar="{{false}}" bounces="{{false}}">
+    <view class="diary-hub-content">
+      <!-- 视图 A：回忆日历（默认直接进入） -->
+      <block wx:if="{{activeView === 'calendar'}}">
+        <view class="calendar-card">
+          <view class="month-selector">
+            <view class="month-arrow" bindtap="onPrevMonth">‹</view>
+            <text class="current-month-text">{{year}}年{{month}}月</text>
+            <view class="month-arrow" bindtap="onNextMonth">›</view>
+          </view>
 
-    <view class="section-head"><text class="section-title">最近一篇</text></view>
-    <view wx:if="{{loading}}" class="state-panel"><text>正在翻找最近的记录…</text></view>
-    <view wx:elif="{{failed}}" class="state-panel">
-      <image src="/assets/images/voonie/voonie-sleep.png" mode="aspectFit" />
-      <text class="state-title">Vonnie 好像刚刚没听清。</text><text class="state-copy">检查网络后再试一次。</text>
-      <button class="secondary-action" bindtap="onRetry">再试一次</button>
-    </view>
-    <view wx:elif="{{!latest}}" class="state-panel">
-      <image src="/assets/images/voonie/voonie-lie.png" mode="aspectFit" />
-      <text class="state-title">Vonnie 还没有收藏今天的故事。</text><text class="state-copy">说说今天发生了什么吧。</text>
-      <button class="primary-action" bindtap="onOpenRecord">说给 Vonnie 听</button>
-    </view>
-    <view wx:else class="latest-entry" bindtap="onOpenDiary">
-      <image class="latest-cover" src="{{latest.cover || '/assets/images/ui/illust-meadow.png'}}" mode="aspectFill" />
-      <view class="latest-meta">
-        <text class="latest-date">{{latest.date_label}}</text>
-        <text class="latest-title">{{latest.title}}</text>
-        <text class="latest-mood">{{latest.mood}}</text>
-        <text class="latest-summary">{{latest.summary || latest.full_content}}</text>
-        <text class="read-link">阅读日记 ›</text>
-      </view>
-    </view>
+          <view class="weekdays-row">
+            <text class="weekday-col">日</text>
+            <text class="weekday-col">一</text>
+            <text class="weekday-col">二</text>
+            <text class="weekday-col">三</text>
+            <text class="weekday-col">四</text>
+            <text class="weekday-col">五</text>
+            <text class="weekday-col">六</text>
+          </view>
 
-    <button class="new-entry" bindtap="onOpenRecord"><image src="/assets/icons/icon-mic.svg" mode="aspectFit" /><text>记录今天</text></button>
+          <view class="days-grid">
+            <block wx:for="{{calendarDays}}" wx:key="id">
+              <view
+                class="day-cell {{item.isCurrentMonth ? '' : 'other-month'}} {{item.isSelected ? 'selected' : ''}}"
+                bindtap="onSelectDay"
+                data-day="{{item.day}}"
+                data-is-cur="{{item.isCurrentMonth}}"
+              >
+                <view class="day-number-wrap {{item.hasDiary && item.cover ? 'has-thumb' : ''}}">
+                  <image wx:if="{{item.hasDiary && item.cover}}" class="day-thumb-img" src="{{item.cover}}" mode="aspectFill" lazy-load="true" />
+                  <text class="day-num {{item.hasDiary && item.cover ? 'on-thumb' : ''}}">{{item.day}}</text>
+                </view>
+                <view wx:if="{{item.hasDiary && !item.cover}}" class="diary-mark">
+                  <text class="diary-dot">•</text>
+                </view>
+              </view>
+            </block>
+          </view>
+        </view>
+
+        <view class="memories-section">
+          <view class="section-title-box">
+            <text class="section-title">{{month}}月{{selectedDate}}日的回忆</text>
+          </view>
+
+          <view class="memory-cards-grid" wx:if="{{dayMemories.length > 0}}">
+            <block wx:for="{{dayMemories}}" wx:key="id">
+              <view class="memory-mini-card" bindtap="onOpenDiary" data-id="{{item.id}}">
+                <view class="card-thumb-wrap">
+                  <image class="card-thumb-img" src="{{coverPlaceholder}}" mode="aspectFill" />
+                  <image wx:if="{{item.image_url && item.image_url !== coverPlaceholder}}" class="card-thumb-img card-thumb-remote" src="{{item.image_url}}" mode="aspectFill" lazy-load="true" data-id="{{item.id}}" data-source="{{item.image_url}}" binderror="onCoverError" />
+                </view>
+                <view class="card-info">
+                  <text class="card-title">{{item.title}}</text>
+                  <text class="card-summary">{{item.summary || '打开看看这一天的记录'}}</text>
+                  <view class="card-meta">
+                    <view class="mood-pill {{item.mood === '沮丧' ? 'mood-blue' : 'mood-warm'}}">
+                      <text>{{item.mood}}</text>
+                    </view>
+                    <text class="card-time">{{item.time}}</text>
+                  </view>
+                </view>
+              </view>
+            </block>
+          </view>
+
+          <view class="memory-empty" wx:else>
+            <text class="memory-empty-text" wx:if="{{failed}}">Vonnie 好像刚刚没听清，再试一次？</text>
+            <text class="memory-empty-text" wx:else>这一天还没有回忆，说说今天的故事吧。</text>
+            <view class="memory-retry" wx:if="{{failed}}" bindtap="onRetry">重新加载</view>
+            <view class="memory-retry" wx:else bindtap="onWriteSelectedDay">写一篇日记</view>
+          </view>
+
+          <view class="filter-pills-row">
+            <view class="filter-pill" bindtap="onPickYear">
+              <text>{{year}}年</text>
+              <text class="down-arrow">▾</text>
+            </view>
+            <view class="filter-pill" bindtap="onPickMonth">
+              <text>{{month}}月</text>
+              <text class="down-arrow">▾</text>
+            </view>
+          </view>
+        </view>
+      </block>
+
+      <!-- 视图 B：我的书架 -->
+      <block wx:else>
+        <scroll-view class="emotion-filter" scroll-x wx:if="{{emotionFilters.length > 1}}">
+          <view class="emotion-filter-row">
+            <view wx:for="{{emotionFilters}}" wx:key="*this" data-emotion="{{item}}" bindtap="onSelectEmotion" class="emotion-chip {{selectedEmotion === item ? 'active' : ''}}">{{item}}</view>
+          </view>
+        </scroll-view>
+
+        <view wx:if="{{loading}}" class="shelf-loading">
+          <view class="voonie-spinner"></view>
+          <text>正在整理你的日记与绘本…</text>
+        </view>
+
+        <view wx:elif="{{booksEmpty}}" class="empty-shelf">
+          <image class="empty-dog voonie-mascot anim-breathe" src="{{failed ? '/assets/images/voonie/voonie-sleep.png' : '/assets/images/voonie/voonie-lie.png'}}" mode="aspectFit" />
+          <text class="empty-title">{{failed ? '书架正在静候' : '书架还空空的'}}</text>
+          <text class="empty-sub">{{failed ? '网络出了点小状况，绘本依然完好珍藏在架上 🐾' : '把今天的日常说给 Vonnie，它会帮你整理成日记和绘本。'}}</text>
+          <view class="empty-retry" bindtap="{{failed ? 'onRetry' : 'onOpenRecord'}}">{{failed ? '重新整理书架' : '说给 Vonnie 听'}}</view>
+        </view>
+
+        <block wx:else>
+          <view class="shelf-row">
+            <block wx:for="{{books}}" wx:key="id">
+              <view class="book-item" bindtap="onOpenBook" data-id="{{item.id}}">
+                <view class="book-cover">
+                  <image class="cover-img" src="{{item.image}}" mode="aspectFill" lazy-load="true" />
+                  <text wx:if="{{item.mood}}" class="cover-mood-pill">{{item.mood}}</text>
+                </view>
+                <text class="book-title">{{item.title}}</text>
+                <text class="book-date">{{item.date}}</text>
+              </view>
+            </block>
+          </view>
+          <view class="shelf-board"></view>
+        </block>
+      </block>
+    </view>
   </scroll-view>
 </view>

@@ -11,7 +11,7 @@
     </view>
   </view>
 
-  <scroll-view class="home-scroll" scroll-y>
+  <scroll-view class="home-scroll" scroll-y enhanced show-scrollbar="{{false}}" bounces="{{false}}">
     <view class="hero">
       <view class="hero-copy">
         <text class="hero-title">今天过得怎么样？</text>

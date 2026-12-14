@@ -1,6 +1,8 @@
 {
   "navigationBarTitleText": "我在听",
+  "navigationBarTextStyle": "black",
   "navigationStyle": "custom",
+  "disableScroll": true,
   "usingComponents": {
     "privacy-dialog": "/components/privacy-dialog/index"
   }

@@ -3,5 +3,7 @@
     "pet-chat-drawer": "/components/pet-chat-drawer/index"
   },
   "navigationBarTitleText": "Voling 日记",
-  "navigationStyle": "custom"
+  "navigationBarTextStyle": "black",
+  "navigationStyle": "custom",
+  "disableScroll": true
 }

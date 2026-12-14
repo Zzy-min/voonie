@@ -1,4 +1,6 @@
 {
-  "navigationBarTitleText": "日记手帐",
-  "navigationStyle": "custom"
+  "navigationBarTitleText": "回忆时光",
+  "navigationBarTextStyle": "black",
+  "navigationStyle": "custom",
+  "disableScroll": true
 }

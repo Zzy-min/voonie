@@ -5,7 +5,10 @@
 .emotion-chip.active { border-color: #E8A74C; background: #F8DCA8; color: #5F421F; }
 .bookshelf-page {
   background-color: #FAF7F0;
-  min-height: 100vh;
+  height: 100vh;
+  min-height: 0;
+  padding-bottom: 0;
+  overflow: hidden;
   position: relative;
 }
 
@@ -96,6 +99,7 @@
 
 .bookshelf-scroll {
   flex: 1;
+  height: 0;
   width: 100%;
   min-height: 0;
   padding: 0;
@@ -105,7 +109,7 @@
 
 .bookshelf-content {
   width: 100%;
-  padding: 4rpx 36rpx var(--tabbar-safe-bottom);
+  padding: 4rpx 36rpx calc(36rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
   overflow: hidden;
 }

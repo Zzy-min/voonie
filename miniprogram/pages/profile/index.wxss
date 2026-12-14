@@ -1,7 +1,10 @@
 /* pages/profile/index.wxss */
 .profile-page {
   background-color: #FAF7F0;
-  min-height: 100vh;
+  height: 100vh;
+  min-height: 0;
+  padding-bottom: 0;
+  overflow: hidden;
   position: relative;
 }
 
@@ -19,9 +22,10 @@
 
 .profile-scroll {
   flex: 1;
+  height: 0;
   width: 100%;
   min-height: 0;
-  padding: 16rpx 32rpx var(--tabbar-safe-bottom);
+  padding: 12rpx 32rpx 0;
   position: relative;
   z-index: 1;
   box-sizing: border-box;
@@ -266,7 +270,7 @@
   padding: 8rpx 28rpx;
   padding-right: 28rpx;
   box-shadow: var(--shadow-soft);
-  margin-bottom: 24rpx;
+  margin-bottom: var(--tabbar-safe-bottom);
 }
 
 .menu-item {
