@@ -49,16 +49,6 @@
   "packOptions": {
     "ignore": [
       { "type": "folder", "value": "tests" },
-      { "type": "file", "value": "assets/icons/icon-apple.svg" },
-      { "type": "file", "value": "assets/icons/icon-capsule.svg" },
-      { "type": "file", "value": "assets/icons/icon-diary.svg" },
-      { "type": "file", "value": "assets/icons/icon-edit.svg" },
-      { "type": "file", "value": "assets/icons/tab-bookshelf-active.svg" },
-      { "type": "file", "value": "assets/icons/tab-pet.svg" },
-      { "type": "folder", "value": "assets/images/props" },
-      { "type": "file", "value": "assets/images/ui/illust-garden-walk.png" },
-      { "type": "file", "value": "assets/images/ui/illust-play-flowers.png" },
-      { "type": "file", "value": "assets/images/ui/illust-sunset.png" },
       {
         "type": "folder",
         "value": "qa-evidence"

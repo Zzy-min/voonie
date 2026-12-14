@@ -1160,8 +1160,8 @@ export class JobCanceledError extends Error {
 export async function listDiaries(force = false): Promise<DiaryItem[]> {
   const scope = getSessionScope();
   if (!scope) throw new ApiError(401, "unauthorized", "请先建立登录会话");
-  const local = localDiaryStore.list(scope) as DiaryItem[] | null;
   if (!force && diaryListCache?.scope === scope && diaryListCache.expires > Date.now()) return [...diaryListCache.data];
+  const local = localDiaryStore.list(scope) as DiaryItem[] | null;
   if (!force && local !== null) {
     if (Date.now() - (diaryRefreshAt.get(`${scope}:list`) || 0) >= 30000) {
       diarySyncLabels.set(scope, "已显示本机副本，正在同步");

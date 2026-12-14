@@ -28,6 +28,7 @@ Page({
 
   renderScope: "",
   renderRevision: 0,
+  _previewingImage: false as boolean,
   stopDiaryUpdates: null as null | (() => void),
   onUnload() { this.renderRevision += 1; this.stopDiaryUpdates?.(); },
 
@@ -185,6 +186,7 @@ Page({
   onPreviewImage(e?: WechatMiniprogram.BaseEvent) {
     const selected = e?.currentTarget?.dataset?.url || this.data.illustrationUrl;
     if (!selected) return;
+    this._previewingImage = true;
     wx.previewImage({
       current: selected,
       urls: this.data.illustrationUrls.length ? this.data.illustrationUrls : [selected],
@@ -228,6 +230,10 @@ Page({
   },
 
   async onShow() {
+    if (this._previewingImage) {
+      this._previewingImage = false;
+      return;
+    }
     if (this.data.readOnly) return;
     const diary = this.data.diary;
     if (!diary || !diary.id || this.data.loading) return;

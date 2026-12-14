@@ -12,6 +12,7 @@ def database_engine(url):
             try:
                 cursor.execute("PRAGMA busy_timeout=15000")
                 cursor.execute("PRAGMA foreign_keys=ON")
+                cursor.execute("PRAGMA synchronous=NORMAL")
                 cursor.execute("PRAGMA journal_mode")
                 if cursor.fetchone()[0] not in {"wal", "memory"}:
                     cursor.execute("PRAGMA journal_mode=WAL")

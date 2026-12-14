@@ -58,6 +58,9 @@ async def update_job(
             .values(**values)
         )
         await session.commit()
+        if changed.rowcount == 1:
+            from voonie.backend.app.api.routers.jobs import notify_job_event
+            notify_job_event(job_id)
         return changed.rowcount == 1
 
 
@@ -301,6 +304,8 @@ async def execute_comic_job(context: dict[str, Any], job_id: str) -> None:
             sub_cfg = (job.request_json or {}).get("subscribe_notification") or {}
             openid = owner.wechat_openid if owner else None
             await session.commit()
+        from voonie.backend.app.api.routers.jobs import notify_job_event
+        notify_job_event(job_id)
         if openid and sub_cfg.get("template_id") and not sub_cfg.get("sent") and context.get("settings"):
             async def deliver():
                 async with context.get("subscribe_session_factory", session_factory)() as db:

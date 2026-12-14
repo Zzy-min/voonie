@@ -25,6 +25,13 @@ from voonie.backend.app.workers.comic_job import run_inline_comic_job
 
 
 router = APIRouter(prefix="/jobs", tags=["Jobs"])
+_JOB_EVENT_SUBSCRIBERS: dict[str, set[asyncio.Event]] = {}
+
+
+def notify_job_event(job_id: str) -> None:
+    """Wake any in-process SSE listener waiting on job_id."""
+    for event in list(_JOB_EVENT_SUBSCRIBERS.get(job_id, ())):
+        event.set()
 
 
 def serialize_job(job: Job) -> JobStatusResponse:
@@ -315,6 +322,7 @@ async def cancel_job(
             )
     await db.commit()
     db.expire_all()
+    notify_job_event(job_id)
     return serialize_job(await owned_job(db, job_id, user_id))
 
 
@@ -328,23 +336,35 @@ async def job_events(
     await owned_job(db, job_id, current_user.id)
 
     async def event_stream():
+        event = asyncio.Event()
+        subscribers = _JOB_EVENT_SUBSCRIBERS.setdefault(job_id, set())
+        subscribers.add(event)
         previous = None
-        while True:
-            async with request.app.state.db_session_factory() as event_session:
-                job = await event_session.scalar(
-                    select(Job).where(Job.id == job_id, Job.user_id == current_user.id)
-                )
-                if job is None:
-                    return
-                state = (job.status, job.stage, job.progress, job.error)
-                if state != previous:
-                    event_name = job.status if job.status in {"done", "failed", "cancelled"} else job.stage
-                    payload = serialize_job(job).model_dump(mode="json")
-                    yield f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
-                    previous = state
-                if job.status in {"done", "failed", "cancelled"} or await request.is_disconnected():
-                    return
-            await asyncio.sleep(0.25)
+        try:
+            while True:
+                event.clear()
+                async with request.app.state.db_session_factory() as event_session:
+                    job = await event_session.scalar(
+                        select(Job).where(Job.id == job_id, Job.user_id == current_user.id)
+                    )
+                    if job is None:
+                        return
+                    state = (job.status, job.stage, job.progress, job.error)
+                    if state != previous:
+                        event_name = job.status if job.status in {"done", "failed", "cancelled"} else job.stage
+                        payload = serialize_job(job).model_dump(mode="json")
+                        yield f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                        previous = state
+                    if job.status in {"done", "failed", "cancelled"} or await request.is_disconnected():
+                        return
+                try:
+                    await asyncio.wait_for(event.wait(), timeout=1.0)
+                except asyncio.TimeoutError:
+                    pass
+        finally:
+            subscribers.discard(event)
+            if not subscribers:
+                _JOB_EVENT_SUBSCRIBERS.pop(job_id, None)
 
     return StreamingResponse(
         event_stream(),
