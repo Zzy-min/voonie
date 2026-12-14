@@ -85,7 +85,7 @@
           </view>
           <text class="char-desc">{{item.tag}}</text>
         </view>
-      </view>
+      </scroll-view>
     </view>
 
     <!-- 设置与服务列表卡片 -->
