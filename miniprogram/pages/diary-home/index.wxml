@@ -4,7 +4,6 @@
 
   <view class="diary-hub-header" style="padding-top: {{statusBarHeight}}px;">
     <view class="header-nav" style="height: {{navBarHeight}}px; padding-right: {{navRightPadding}}px;">
-      <view class="header-spacer"></view>
       <view class="page-title-box">
         <text class="page-title">{{activeView === 'bookshelf' ? '我的书架' : '回忆时光'}}</text>
       </view>
@@ -20,7 +19,7 @@
     </view>
   </view>
 
-  <scroll-view class="diary-hub-scroll" scroll-y enhanced show-scrollbar="{{false}}" bounces="{{false}}">
+  <view class="diary-hub-scroll">
     <view class="diary-hub-content">
       <!-- 视图 A：回忆日历（默认直接进入） -->
       <block wx:if="{{activeView === 'calendar'}}">
@@ -144,5 +143,5 @@
         </block>
       </block>
     </view>
-  </scroll-view>
+  </view>
 </view>

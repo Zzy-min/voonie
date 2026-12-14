@@ -4,6 +4,5 @@
   },
   "navigationBarTitleText": "Voling 日记",
   "navigationBarTextStyle": "black",
-  "navigationStyle": "custom",
-  "disableScroll": true
+  "navigationStyle": "custom"
 }

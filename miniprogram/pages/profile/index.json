@@ -1,6 +1,5 @@
 {
   "navigationBarTitleText": "个人中心",
   "navigationBarTextStyle": "black",
-  "navigationStyle": "custom",
-  "disableScroll": true
+  "navigationStyle": "custom"
 }

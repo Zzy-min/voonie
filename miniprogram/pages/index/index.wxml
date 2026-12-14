@@ -11,7 +11,7 @@
     </view>
   </view>
 
-  <scroll-view class="home-scroll" scroll-y enhanced show-scrollbar="{{false}}" bounces="{{false}}">
+  <view class="home-body">
     <view class="hero">
       <view class="hero-copy">
         <text class="hero-title">今天过得怎么样？</text>
@@ -55,6 +55,6 @@
       </view>
       <view wx:else class="state-row"><text>以后回头看，会从这里遇见过去的你。</text></view>
     </view>
-  </scroll-view>
+  </view>
 </view>
 <pet-chat-drawer id="petChatDrawer" wx:if="{{chatVisible}}" visible="{{chatVisible}}" bind:close="closeChat" />

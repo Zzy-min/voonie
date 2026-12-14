@@ -601,30 +601,28 @@ test("final UI spec contracts across bookshelf, record, pet, calendar, and profi
   assert.deepEqual(selectedChars, ["official:chen"]);
 });
 
-test("pages/diary-home enters calendar directly with in-tab bookshelf toggle and zero double padding", async () => {
+test("pages/diary-home enters calendar directly with in-tab bookshelf toggle and native proportional scroll", async () => {
   for (const rel of [
     "pages/index/index.json",
     "pages/diary-home/index.json",
     "pages/profile/index.json",
-    "pages/calendar/index.json",
-    "pages/bookshelf/index.json",
-    "pages/record/index.json",
   ]) {
     const cfg = JSON.parse(fs.readFileSync(path.join(root, rel), "utf8"));
-    assert.equal(cfg.disableScroll, true, `${rel} should enable disableScroll`);
+    assert.notEqual(cfg.disableScroll, true, `${rel} should allow natural native scrolling`);
   }
 
   for (const rel of [
-    "pages/index/index.wxss",
-    "pages/profile/index.wxss",
-    "pages/diary-home/index.wxss",
-    "pages/calendar/index.wxss",
-    "pages/bookshelf/index.wxss",
+    "pages/index/index.wxml",
+    "pages/profile/index.wxml",
+    "pages/diary-home/index.wxml",
   ]) {
-    const wxss = fs.readFileSync(path.join(root, rel), "utf8");
-    assert.ok(wxss.includes("height: 100vh"), `${rel} should lock height: 100vh`);
-    assert.ok(wxss.includes("padding-bottom: 0"), `${rel} should clear outer padding-bottom: 0`);
+    const wxml = fs.readFileSync(path.join(root, rel), "utf8");
+    assert.equal(wxml.includes('bounces="{{false}}"'), false, `${rel} should not lock vertical scroll inside scroll-view`);
   }
+
+  const diaryHubWxss = fs.readFileSync(path.join(root, "pages/diary-home/index.wxss"), "utf8");
+  assert.ok(diaryHubWxss.includes("height: 74rpx"), "diary-home should use spacious hub-segment");
+  assert.ok(diaryHubWxss.includes("padding-bottom: var(--tabbar-safe-bottom)"), "diary-home should use single bottom clearance");
 
   const diaryPage = loadMiniProgram("pages/diary-home/index.ts", {
     wx: {

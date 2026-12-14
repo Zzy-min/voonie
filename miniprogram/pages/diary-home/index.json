@@ -1,6 +1,5 @@
 {
   "navigationBarTitleText": "回忆时光",
   "navigationBarTextStyle": "black",
-  "navigationStyle": "custom",
-  "disableScroll": true
+  "navigationStyle": "custom"
 }

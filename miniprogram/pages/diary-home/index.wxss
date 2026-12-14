@@ -1,10 +1,8 @@
 /* pages/diary-home/index.wxss — 回忆日历 & 我的书架双段直达视图 */
 .diary-page {
   background-color: #FAF7F0;
-  height: 100vh;
-  min-height: 0;
-  padding-bottom: 0;
-  overflow: hidden;
+  min-height: 100vh;
+  padding-bottom: var(--tabbar-safe-bottom);
   position: relative;
 }
 
@@ -23,7 +21,7 @@
 .diary-hub-header {
   position: relative;
   z-index: 2;
-  padding: 0 36rpx;
+  padding: 8rpx 36rpx 0;
 }
 
 .header-nav {
@@ -31,26 +29,20 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12rpx;
-}
-
-.header-spacer {
-  width: 68rpx;
-  height: 68rpx;
-  flex-shrink: 0;
+  gap: 16rpx;
 }
 
 .page-title-box {
   flex: 1;
+  min-width: 0;
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
   align-items: center;
-  text-align: center;
 }
 
 .page-title {
-  font-size: 32rpx;
-  font-weight: 650;
+  font-size: 38rpx;
+  font-weight: 700;
   color: var(--text-primary);
   letter-spacing: 1rpx;
 }
@@ -74,22 +66,25 @@
 }
 
 .hub-segment {
-  margin: 10rpx auto 14rpx;
-  width: 392rpx;
-  padding: 6rpx;
+  margin: 22rpx auto 28rpx;
+  width: 100%;
+  max-width: 520rpx;
+  padding: 8rpx;
+  gap: 10rpx;
   border-radius: 999rpx;
   background: #F1E7DA;
   display: flex;
+  box-sizing: border-box;
 }
 
 .seg-item {
   flex: 1;
-  height: 64rpx;
+  height: 74rpx;
   border-radius: 999rpx;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 26rpx;
+  font-size: 28rpx;
   color: var(--text-secondary);
   font-weight: 500;
 }
@@ -102,19 +97,15 @@
 }
 
 .diary-hub-scroll {
-  flex: 1;
-  height: 0;
   width: 100%;
-  min-height: 0;
   position: relative;
   z-index: 1;
 }
 
 .diary-hub-content {
   width: 100%;
-  padding: 8rpx 36rpx var(--tabbar-safe-bottom);
+  padding: 4rpx 36rpx 16rpx;
   box-sizing: border-box;
-  overflow: hidden;
 }
 
 /* 日历卡片 */
@@ -125,8 +116,8 @@
   border: 1rpx solid var(--border-soft);
   border-radius: 28rpx;
   box-shadow: var(--shadow-soft);
-  padding: 28rpx 22rpx 24rpx;
-  margin-bottom: 28rpx;
+  padding: 32rpx 24rpx 28rpx;
+  margin-bottom: 32rpx;
 }
 
 .month-selector {
@@ -170,7 +161,7 @@
 
 .day-cell {
   width: 14.28%;
-  height: 82rpx;
+  height: 88rpx;
   display: flex;
   flex-direction: column;
   align-items: center;

@@ -6,7 +6,7 @@
   <!-- 顶部状态栏 -->
   <view style="height: {{statusBarHeight + navBarHeight}}px;"></view>
 
-  <scroll-view class="profile-scroll" scroll-y enhanced show-scrollbar="{{false}}" bounces="{{false}}">
+  <view class="profile-scroll">
     <!-- 用户个人信息头部 -->
     <view class="user-header-card">
       <view class="user-info-row">
@@ -85,7 +85,7 @@
           </view>
           <text class="char-desc">{{item.tag}}</text>
         </view>
-      </scroll-view>
+      </view>
     </view>
 
     <!-- 设置与服务列表卡片 -->
@@ -126,6 +126,6 @@
         <text class="menu-arrow">›</text>
       </view>
     </view>
-  </scroll-view>
+  </view>
 
 </view>
