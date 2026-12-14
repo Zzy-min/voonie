@@ -5,7 +5,11 @@ function toDateKey(raw?: string): string {
   if (!raw) return "";
   const trimmed = String(raw).trim();
   const match = trimmed.match(/^(\d{4}-\d{2}-\d{2})$/);
-  if (match) return match[1];
+  if (match) {
+    const [y, m, day] = match[1].split("-").map(Number);
+    const check = new Date(Date.UTC(y, m - 1, day));
+    return check.getUTCFullYear() === y && check.getUTCMonth() === m - 1 && check.getUTCDate() === day ? match[1] : "";
+  }
   const iso = trimmed.replace(" ", "T").replace(/(\.\d{3})\d+/, "$1");
   const d = new Date(/(Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? iso : iso + "Z");
   if (Number.isNaN(d.getTime())) return "";

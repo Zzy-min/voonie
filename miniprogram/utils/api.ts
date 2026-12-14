@@ -154,14 +154,17 @@ export function invalidateDiaryCache() {
 }
 
 function setSessionUser(id: string) {
-  if (id !== wx.getStorageSync("voling_session_user")) {
-    accountRevision += 1;
-    sessionRevision += 1;
-    invalidateDiaryCache();
-    mediaDownloadCache.clear();
+  const previous = wx.getStorageSync("voling_session_user") || "";
+  if (id !== previous) {
     wx.setStorageSync("voling_session_user", id);
-    notifySessionChanged();
-    notifyDiaryUpdate(id);
+    if (previous) {
+      accountRevision += 1;
+      sessionRevision += 1;
+      invalidateDiaryCache();
+      mediaDownloadCache.clear();
+      notifySessionChanged();
+      notifyDiaryUpdate(id);
+    }
   }
 }
 
@@ -1158,7 +1161,7 @@ export async function listDiaries(force = false): Promise<DiaryItem[]> {
   const scope = getSessionScope();
   if (!scope) throw new ApiError(401, "unauthorized", "请先建立登录会话");
   const local = localDiaryStore.list(scope) as DiaryItem[] | null;
-  if (!force && diaryListCache?.scope === scope && diaryListCache.expires > Date.now()) return diaryListCache.data;
+  if (!force && diaryListCache?.scope === scope && diaryListCache.expires > Date.now()) return [...diaryListCache.data];
   if (!force && local !== null) {
     if (Date.now() - (diaryRefreshAt.get(`${scope}:list`) || 0) >= 30000) {
       diarySyncLabels.set(scope, "已显示本机副本，正在同步");
@@ -1224,7 +1227,13 @@ export async function getDiaryDetail(id: string, force = false): Promise<DiaryIt
   if (!scope) throw new ApiError(401, "unauthorized", "请先建立登录会话");
   const local = localDiaryStore.get(scope, id) as DiaryItem | null;
   if (id.startsWith("note-") && local) {
-    return local;
+    if (!force) return local;
+    try {
+      return await refreshDiaryDetail(id);
+    } catch (error) {
+      if (scope === getSessionScope() && recoverableReadError(error)) return local;
+      throw error;
+    }
   }
   if (!force && local) {
     if (Date.now() - (diaryRefreshAt.get(`${scope}:${id}`) || 0) >= 30000) {

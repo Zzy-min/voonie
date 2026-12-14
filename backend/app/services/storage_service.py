@@ -51,7 +51,12 @@ class StorageService:
         if not file_path:
             return False
         base = self.base_dir.resolve()
-        path = Path(file_path).resolve()
+        candidate = Path(file_path)
+        if candidate.is_absolute():
+            path = candidate.resolve()
+        else:
+            direct = candidate.resolve()
+            path = direct if direct.is_relative_to(base) else (base / candidate).resolve()
         if path == base or not path.is_relative_to(base):
             return False
         if not path.is_file():

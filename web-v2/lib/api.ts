@@ -11,8 +11,11 @@ function apiPath(path: string) {
 
 export function mediaUrl(value?: string | null) {
   if (!value) return value;
-  if (/^https?:\/\//i.test(value)) return value;
-  return apiPath(value.startsWith("/") ? value : `/${value}`);
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.startsWith("//")) return "";
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^(?:data:image\/|blob:)/i.test(trimmed)) return trimmed;
+  return apiPath(trimmed.startsWith("/") ? trimmed : `/${trimmed}`);
 }
 
 export class ApiError extends Error {
@@ -638,13 +641,10 @@ export async function exportMyData() {
 }
 
 export async function deleteMyData() {
-  try {
-    await apiJson<void>("/api/v1/me/data", { method: "DELETE" });
-  } finally {
-    localStorage.removeItem(DEVICE_KEY);
-    localStorage.removeItem(DEVICE_SECRET_KEY);
-    sessionReady = false;
-  }
+  await apiJson<void>("/api/v1/me/data", { method: "DELETE" });
+  localStorage.removeItem(DEVICE_KEY);
+  localStorage.removeItem(DEVICE_SECRET_KEY);
+  sessionReady = false;
 }
 
 export async function cancelJob(jobId: string) {

@@ -25,14 +25,23 @@ export type StoryPage = {
   }>;
 };
 
+function parseStoryDate(value?: string): Date {
+  if (!value) return new Date();
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (dateOnly) {
+    return new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]));
+  }
+  return new Date(value);
+}
+
 export function formatDateLabel(value?: string) {
-  const date = value ? new Date(value) : new Date();
+  const date = parseStoryDate(value);
   if (Number.isNaN(date.getTime())) return "刚刚";
   return date.toLocaleDateString("zh-CN", { month: "long", day: "numeric" });
 }
 
 export function formatDateKey(value?: string) {
-  const date = value ? new Date(value) : new Date();
+  const date = parseStoryDate(value);
   if (Number.isNaN(date.getTime())) return "";
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");

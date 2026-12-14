@@ -12,9 +12,10 @@ const ROUTES = [CALENDAR, AUTH, RECORD, BOOKSHELF, 'pages/pet/index', 'pages/pro
 function decodeQueryString(raw) {
   if (raw === '') return {};
   let decoded = raw;
+  const outerDecoded = !raw.includes('=');
   try {
     // Decode an encoded outer envelope only; field values are decoded below.
-    if (!raw.includes('=')) decoded = decodeURIComponent(raw);
+    if (outerDecoded) decoded = decodeURIComponent(raw);
   } catch (e) { return null; }
   if (decoded === '') return {};
   const out = Object.create(null);
@@ -23,8 +24,20 @@ function decodeQueryString(raw) {
     const eq = part.indexOf('=');
     if (eq < 0) return null; // bare keys are not part of our contract
     let key, value;
-    try { key = decodeURIComponent(part.slice(0, eq)); value = decodeURIComponent(part.slice(eq + 1)); }
-    catch (_) { return null; }
+    const rawKey = part.slice(0, eq);
+    const rawVal = part.slice(eq + 1);
+    try {
+      key = decodeURIComponent(rawKey);
+    } catch (_) {
+      return null;
+    }
+    try {
+      value = decodeURIComponent(rawVal);
+    } catch (_) {
+      if (!outerDecoded) return null;
+      // Single-encoded outer envelopes leave literal '%' unescaped after the outer decode.
+      value = rawVal;
+    }
     if (Object.prototype.hasOwnProperty.call(out, key)) return null; // no duplicate keys
     out[key] = value;
   }

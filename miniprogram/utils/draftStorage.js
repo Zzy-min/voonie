@@ -13,23 +13,27 @@ function parseDraft(raw) {
 }
 
 function readDiaryDraft(key) {
+  let primary = null;
   try {
-    const primary = wx.getStorageSync(key);
-    if (primary && typeof primary === "object" && !Array.isArray(primary)) return primary;
+    const rawPrimary = wx.getStorageSync(key);
+    if (rawPrimary && typeof rawPrimary === "object" && !Array.isArray(rawPrimary)) primary = rawPrimary;
   } catch (error) {
     console.warn("Read diary draft from Storage failed", error);
   }
 
+  let backup = null;
   try {
     const raw = wx.getFileSystemManager().readFileSync(backupPath(key), "utf8");
-    const backup = parseDraft(raw);
-    if (backup) {
-      try { wx.setStorageSync(key, backup); } catch { /* backup remains authoritative */ }
-      return backup;
-    }
+    backup = parseDraft(raw);
   } catch {
     /* No valid backup exists. */
   }
+
+  if (backup && (!primary || Number(backup.updatedAt || 0) > Number(primary.updatedAt || 0))) {
+    try { wx.setStorageSync(key, backup); } catch { /* backup remains authoritative */ }
+    return backup;
+  }
+  if (primary) return primary;
   return {};
 }
 
@@ -38,6 +42,7 @@ function readDiaryDraft(key) {
 const backups = new Map();
 let sequence = 0;
 function writeTextDraft(key, draft, isCurrent) {
+  const checkCurrent = typeof isCurrent === "function" ? isCurrent : () => true;
   const fs = wx.getFileSystemManager();
   if (!fs.writeFile || !fs.renameSync) return writeDiaryDraft(key, draft);
   try { wx.setStorageSync(key, draft); }
@@ -53,7 +58,7 @@ function writeTextDraft(key, draft, isCurrent) {
     fs.writeFile({
       filePath: temp, data: JSON.stringify(draft), encoding: "utf8",
       success() {
-        if (backups.get(key) !== temp || !isCurrent()) return cleanup();
+        if (backups.get(key) !== temp || !checkCurrent()) return cleanup();
         backups.delete(key);
         try { fs.renameSync(temp, path); } catch { cleanup(); }
       },

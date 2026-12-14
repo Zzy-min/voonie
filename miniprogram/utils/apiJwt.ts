@@ -26,7 +26,7 @@ export function decodeJwtPayload(
 ): Record<string, any> | null {
   try {
     const parts = String(token || "").split(".");
-    if (parts.length < 2 || !parts[1]) return null;
+    if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return null;
     const padded = normalizeBase64(parts[1]);
     let bytes: Uint8Array;
     if (wxApi && typeof wxApi.base64ToArrayBuffer === "function") {
@@ -36,7 +36,8 @@ export function decodeJwtPayload(
     } else {
       return null;
     }
-    return JSON.parse(decodeUtf8Bytes(bytes));
+    const parsed = JSON.parse(decodeUtf8Bytes(bytes));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
   } catch {
     return null;
   }

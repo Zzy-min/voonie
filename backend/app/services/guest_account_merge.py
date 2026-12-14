@@ -4,6 +4,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from voonie.backend.app.core.exceptions import ApiError
+from voonie.backend.app.db.hardware import HardwareDevice, HardwareRecording
 from voonie.backend.app.db.models import (
     Character, DailyDiary, DiaryArtifact, DiaryEntry, DiaryReference, Feedback,
     GuestDeviceQuota, Job, MemoryItem, PetSession, RateLimitCounter, SharePost,
@@ -78,6 +79,7 @@ async def merge_guest_account(db: AsyncSession, guest: User, owner: User) -> Non
     for model in (
         Character, Job, DiaryEntry, DiaryReference, DailyDiary, DiaryArtifact,
         MemoryItem, PetSession, Feedback, SharePost, ShareReaction,
+        HardwareDevice, HardwareRecording,
     ):
         await db.execute(update(model).where(model.user_id == guest.id).values(user_id=owner.id))
     await db.execute(update(ShareReport).where(ShareReport.reporter_user_id == guest.id).values(reporter_user_id=owner.id))

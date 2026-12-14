@@ -113,15 +113,15 @@ export class VoonieRecorder {
     this.isStarting = true;
     this.cancelPendingStart = false;
     this.pendingCallbacks = this.callbacks;
-    const privacyOk = await ensurePrivacyAuthorized();
-    if (this.cancelPendingStart) { this.isStarting = false; return; }
-    if (!privacyOk) {
-      this.isStarting = false;
-      this.pendingCallbacks = null;
-      throw new Error("permission_denied");
-    }
-    // 检查麦克风权限
+    // 检查隐私与麦克风权限
     try {
+      const privacyOk = await ensurePrivacyAuthorized();
+      if (this.cancelPendingStart) { this.isStarting = false; return; }
+      if (!privacyOk) {
+        this.isStarting = false;
+        this.pendingCallbacks = null;
+        throw new Error("permission_denied");
+      }
       await new Promise<void>((resolve, reject) => {
         wx.authorize({
           scope: "scope.record",

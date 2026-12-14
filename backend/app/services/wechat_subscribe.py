@@ -22,10 +22,11 @@ from voonie.backend.app.db.models import Job
 logger = logging.getLogger("voonie.wechat_subscribe")
 
 _VALID_MINIPROGRAM_STATES = frozenset({"developer", "trial", "formal"})
+_RETRYABLE_TOKEN_ERRCODES = frozenset({40001, 42001, 40014})
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
 
 _TOKEN_CACHE_LOCK = threading.Lock()
-_TOKEN_FETCHES: dict[tuple[str, str], Future[str]] = {}
+_TOKEN_FETCHES: dict[tuple[str, str], tuple[Future[str], bool]] = {}
 _TOKEN_CACHE: dict[tuple[str, str], tuple[str, float]] = {}
 
 try:
@@ -83,30 +84,43 @@ async def _get_stable_access_token(
     cache_key = (settings.WECHAT_APP_ID, settings.WECHAT_APP_SECRET)
     # Inline jobs may run in separate event loops. Share the in-flight result
     # across threads, and never hold the mutex over network I/O.
-    with _TOKEN_CACHE_LOCK:
-        cached = _TOKEN_CACHE.get(cache_key)
-        if rejected_token is not None and (cached is None or cached[0] == rejected_token):
-            _TOKEN_CACHE.pop(cache_key, None)
-            force_refresh = True
-        if not force_refresh and cached is not None and time.monotonic() < cached[1]:
-            return cached[0]
-        pending = _TOKEN_FETCHES.get(cache_key)
-        leader = pending is None
-        if leader:
-            pending = _TOKEN_FETCHES[cache_key] = Future()
-    assert pending is not None
-    if not leader:
-        return await asyncio.shield(asyncio.wrap_future(pending))
-    try:
-        token = await _fetch_token(settings, client, force_refresh)
-        pending.set_result(token)
-        return token
-    except BaseException as exc:
-        pending.set_exception(exc)
-        raise
-    finally:
+    while True:
         with _TOKEN_CACHE_LOCK:
-            _TOKEN_FETCHES.pop(cache_key, None)
+            cached = _TOKEN_CACHE.get(cache_key)
+            if rejected_token is not None and (cached is None or cached[0] == rejected_token):
+                _TOKEN_CACHE.pop(cache_key, None)
+                force_refresh = True
+                cached = None
+            if not force_refresh and cached is not None and time.monotonic() < cached[1]:
+                return cached[0]
+            in_flight = _TOKEN_FETCHES.get(cache_key)
+            if in_flight is not None:
+                pending, in_flight_forced = in_flight
+                leader = False
+            else:
+                pending = Future()
+                in_flight_forced = force_refresh
+                _TOKEN_FETCHES[cache_key] = (pending, force_refresh)
+                leader = True
+        if not leader:
+            token = await asyncio.shield(asyncio.wrap_future(pending))
+            if (rejected_token is not None and token == rejected_token) or (
+                force_refresh and not in_flight_forced
+            ):
+                continue
+            return token
+        try:
+            token = await _fetch_token(settings, client, force_refresh)
+            pending.set_result(token)
+            return token
+        except BaseException as exc:
+            pending.set_exception(exc)
+            raise
+        finally:
+            with _TOKEN_CACHE_LOCK:
+                current = _TOKEN_FETCHES.get(cache_key)
+                if current is not None and current[0] is pending:
+                    _TOKEN_FETCHES.pop(cache_key, None)
 
 
 async def _fetch_token(settings: Settings, client: httpx.AsyncClient, force_refresh: bool) -> str:
@@ -219,7 +233,7 @@ async def send_diary_ready_notification(
                 return False, "wechat_invalid_response"
             if errcode == 0:
                 return True, None
-            if errcode == 40001 and attempt == 0:
+            if errcode in _RETRYABLE_TOKEN_ERRCODES and attempt == 0:
                 rejected_token = token
                 continue
 
@@ -296,12 +310,15 @@ async def deliver_job_notification(
     except TimeoutError:
         reason = "wechat_network_error"
     finally:
-        request_data["subscribe_notification"] = {**cfg, "sent": ok}
-        await db.execute(
-            update(Job)
-            .where(Job.id == job_id, Job.request_json["subscribe_notification"]["claim"].as_string() == claim)
-            .values(request_json=request_data)
-            .execution_options(synchronize_session=False)
-        )
-        await db.commit()
+        async def _release_lease() -> None:
+            request_data["subscribe_notification"] = {**cfg, "sent": ok}
+            await db.execute(
+                update(Job)
+                .where(Job.id == job_id, Job.request_json["subscribe_notification"]["claim"].as_string() == claim)
+                .values(request_json=request_data)
+                .execution_options(synchronize_session=False)
+            )
+            await db.commit()
+
+        await asyncio.shield(_release_lease())
     return ok, reason

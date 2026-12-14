@@ -9,7 +9,7 @@ let cached: NavInfo | undefined;
 let listening = false;
 export function getNavInfo(): NavInfo {
   try {
-    if (cached) return cached;
+    if (cached) return { ...cached };
     if (!listening && typeof wx.onWindowResize === "function") {
       wx.onWindowResize(() => { cached = undefined; });
       listening = true;
@@ -25,18 +25,19 @@ export function getNavInfo(): NavInfo {
 
     if (menu && menu.top && menu.height && menu.left) {
       // 导航条高度 = (胶囊顶部 - 状态栏高度) * 2 + 胶囊高度
-      navBarHeight = (menu.top - statusBarHeight) * 2 + menu.height;
+      navBarHeight = Math.max(32, Math.min(88, Math.round((menu.top - statusBarHeight) * 2 + menu.height)));
       // 胶囊占据的右侧留白（避免内容与微信原生胶囊重叠）
       if (sys.windowWidth && menu.left < sys.windowWidth) {
         navRightPadding = sys.windowWidth - menu.left + 10;
       }
     }
 
-    return cached = {
+    cached = {
       statusBarHeight,
       navBarHeight,
       navRightPadding,
     };
+    return { ...cached };
   } catch (e) {
     return {
       statusBarHeight: 20,

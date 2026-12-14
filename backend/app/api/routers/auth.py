@@ -463,9 +463,15 @@ async def register_device(
             bearer_token = authorization[7:] if authorization.lower().startswith("bearer ") else None
             access_cookie = request.cookies.get("voonie_access") or bearer_token
             try:
+                payload = (
+                    decode_token(access_cookie, "access", request.app.state.settings)
+                    if access_cookie
+                    else None
+                )
                 legacy_session_valid = bool(
-                    access_cookie
-                    and decode_token(access_cookie, "access", request.app.state.settings).get("sub") == user.id
+                    payload
+                    and payload.get("sub") == user.id
+                    and payload.get("ver", 0) == user.auth_version
                 )
             except TokenValidationError:
                 legacy_session_valid = False

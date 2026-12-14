@@ -65,8 +65,12 @@ function createLocalDiaryStore(storage) {
       const localIds = state.localIds || {};
       const nextLocalIds = Object.create(null);
       const incomingIds = [];
+      const seenIncoming = new Set();
       for (const diary of diaries) if (diary && diary.id) {
-        incomingIds.push(diary.id);
+        if (!seenIncoming.has(diary.id)) {
+          seenIncoming.add(diary.id);
+          incomingIds.push(diary.id);
+        }
         const previous = state.items[diary.id];
         items[diary.id] = previous && (previous.edit_version || 0) > (diary.edit_version || 0) ? previous : diary;
       }
@@ -74,7 +78,7 @@ function createLocalDiaryStore(storage) {
       const extraIds = [], now = Date.now();
       for (const id of Object.keys(localIds)) {
         const saved = localIds[id] === true ? state.savedAt : localIds[id];
-        if (!items[id] && state.items[id] && Number.isFinite(saved) && now >= saved && now - saved < 60000) {
+        if (!items[id] && state.items[id] && Number.isFinite(saved) && saved <= now + 5000 && Math.max(0, now - saved) < 60000) {
           items[id] = state.items[id];
           nextLocalIds[id] = saved;
           extraIds.push(id);

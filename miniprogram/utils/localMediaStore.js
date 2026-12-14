@@ -15,6 +15,7 @@ function createLocalMediaStore(storage) {
   function read(scope, refresh = false) {
     if (!scope) return {};
     try {
+      const previous = refresh ? indexCache.get(scope) : undefined;
       if (refresh) indexCache.delete(scope);
       if (indexCache.has(scope)) return JSON.parse(JSON.stringify(indexCache.get(scope)));
       const value = storage.getStorageSync(key(scope));
@@ -24,6 +25,14 @@ function createLocalMediaStore(storage) {
       }
       const parsed = Object.fromEntries(Object.entries(JSON.parse(JSON.stringify(value))).filter(([url, item]) =>
         item && item.url === url && safePath(item.path) && Number.isFinite(item.bytes) && item.bytes > 0));
+      if (previous) {
+        for (const [url, item] of Object.entries(parsed)) {
+          const prevLastUsed = previous[url]?.lastUsed;
+          if (Number.isFinite(prevLastUsed) && prevLastUsed > (item.lastUsed || 0)) {
+            item.lastUsed = prevLastUsed;
+          }
+        }
+      }
       indexCache.set(scope, JSON.parse(JSON.stringify(parsed)));
       return parsed;
     } catch { return {}; }

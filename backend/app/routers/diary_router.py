@@ -256,10 +256,10 @@ async def list_diaries(
         ~has_artifact,
     )
     if start_date is not None:
-        comics = comics.where(DiaryEntry.entry_date >= start_date)
+        comics = comics.where(func.coalesce(DiaryEntry.entry_date, Job.created_at) >= start_date)
         notes = notes.where(DiaryEntry.entry_date >= start_date)
     if end_date is not None:
-        comics = comics.where(DiaryEntry.entry_date <= end_date)
+        comics = comics.where(func.coalesce(DiaryEntry.entry_date, Job.created_at) <= end_date)
         notes = notes.where(DiaryEntry.entry_date <= end_date)
 
     combined = comics.union_all(notes).subquery()
@@ -367,13 +367,23 @@ async def edit_diary(
             "current_version": current_version,
         })
     await review_text(request, current_user, f"{payload.title}\n{payload.content}")
-    result["user_edit"] = {
+    await db.refresh(job)
+    latest_result = dict(job.result_json or {})
+    latest_edit = latest_result.get("user_edit") or {}
+    latest_version = int(latest_edit.get("version") or 0)
+    if payload.expected_version != latest_version:
+        raise HTTPException(status_code=409, detail={
+            "code": "edit_conflict",
+            "message": "Diary was edited on another device",
+            "current_version": latest_version,
+        })
+    latest_result["user_edit"] = {
         "title": payload.title,
         "content": payload.content,
-        "version": current_version + 1,
+        "version": latest_version + 1,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
-    job.result_json = result
+    job.result_json = latest_result
     artifact = await db.scalar(select(DiaryArtifact).where(DiaryArtifact.job_id == job.id))
     if artifact is not None:
         artifact.title = payload.title
@@ -434,6 +444,8 @@ async def delete_diary(
         request.app.state.storage.delete(entry.audio_key)
         await db.delete(entry)
     await db.commit()
+    from voonie.backend.app.services.hardware_speech import clear_derived
+    clear_derived(request.app, current_user.id, job_id=job_id)
 
 
 @router.post("/{job_id}/panels/{panel_no}/regenerate", response_model=ComicGenerationResponse)
@@ -538,6 +550,7 @@ async def regenerate_panel(
     artifact.composite_key = None
     artifact.panel_keys_json = [str(path) for path in panel_paths]
     job.result_json = {
+        **previous_result,
         "title": storyboard.title,
         "organized_diary": storyboard.organized_diary,
         "emotion": storyboard.emotion.model_dump(mode="json"),
@@ -546,7 +559,7 @@ async def regenerate_panel(
         "panels": [panel.model_dump(mode="json") for panel in storyboard.panels],
         "composite_comic_url": None,
         "companion_note": storyboard.companion_note,
-        "raw_transcript": job.request_json.get("raw_transcript", job.request_json.get("text", "")) if job.request_json else "",
+        "raw_transcript": job.request_json.get("raw_transcript", job.request_json.get("text", "")) if job.request_json else previous_result.get("raw_transcript", ""),
         "created_at": previous_result.get("created_at") or normalized_created_at(None, job.created_at),
     }
     await db.commit()

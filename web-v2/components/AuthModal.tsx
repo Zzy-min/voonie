@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Eye, EyeOff, Lock, Mail, PawPrint, Sparkles, User, X, Loader2 } from "lucide-react";
 import { loginWithEmail, registerWithEmail, type UserProfile } from "@/lib/api";
 
@@ -25,6 +25,18 @@ export function AuthModal({
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setMode(initialMode);
+      setError(null);
+      return;
+    }
+    setPassword("");
+    setConfirmPassword("");
+    setShowPassword(false);
+    setError(null);
+  }, [open, initialMode]);
 
   if (!open) return null;
 
@@ -66,6 +78,9 @@ export function AuthModal({
           password,
         });
       }
+      setPassword("");
+      setConfirmPassword("");
+      setShowPassword(false);
       onSuccess(user);
       onClose();
     } catch (err: unknown) {

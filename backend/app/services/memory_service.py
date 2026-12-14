@@ -82,8 +82,7 @@ class MemoryService:
         safe_terms = [t for t in safe_terms if t]
         if not safe_terms:
             return None
-        if len(safe_terms) > 24:
-            return None
+        safe_terms = sorted(dict.fromkeys(safe_terms), key=lambda t: (-len(t), t))[:24]
         try:
             async with db.begin_nested():
                 await self._sync_index(db, user_id)
@@ -161,7 +160,7 @@ class MemoryService:
                         if item.status != "confirmed":
                             continue
                         label = item.emotion_json.get("label", "记录") if isinstance(item.emotion_json, dict) else "记录"
-                        content = f"{item.redacted_text} {label}"
+                        content = f"{item.title or ''} {item.redacted_text} {label}"
                     elif kind == "artifact":
                         content = f"{item.title} {item.transcript_redacted or item.companion_note} {item.emotion_label}"
                     else:
@@ -266,7 +265,7 @@ class MemoryService:
             if a.entry_id and (entry is None or entry.status != "confirmed"):
                 continue
             cand_key = f"entry:{entry.id}" if entry else f"artifact:{a.id}"
-            summary = (entry.redacted_text if entry else None) or a.transcript_redacted or a.companion_note or a.title or ""
+            summary = a.transcript_redacted or (entry.redacted_text if entry else None) or a.companion_note or a.title or ""
             offer({"title": a.title or "绘本日记", "summary": summary,
                    "emotion": a.emotion_label or "记录",
                    "text_for_search": f"{a.title} {summary} {a.emotion_label}", "embedding": None},
@@ -281,11 +280,12 @@ class MemoryService:
         async for e in await db.stream_scalars(entry_stmt):
             text_val = e.redacted_text or ""
             emotion = e.emotion_json.get("label", "记录") if isinstance(e.emotion_json, dict) else "记录"
+            entry_title = e.title or f"手帐日记 ({emotion})"
             cand_key = f"entry:{e.id}"
             if cand_key in pool or (fts_keys is not None and cand_key not in fts_keys):
                 continue
-            offer({"title": f"手帐日记 ({emotion})", "summary": text_val, "emotion": emotion,
-                   "text_for_search": f"{text_val} {emotion}", "embedding": None},
+            offer({"title": entry_title, "summary": text_val, "emotion": emotion,
+                   "text_for_search": f"{entry_title} {text_val} {emotion}", "embedding": None},
                   cand_key, e.entry_date, e.timezone)
 
         memory_stmt = (select(MemoryItem).where(MemoryItem.user_id == user_id)

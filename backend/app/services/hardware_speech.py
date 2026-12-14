@@ -1,6 +1,7 @@
 """Private, immutable hardware speech tasks. GET never submits paid work."""
 
 import asyncio
+from datetime import timezone
 import hashlib
 import json
 import os
@@ -404,10 +405,10 @@ async def previous(app, db, device, after_job_id=None):
     if anchor is None:
         raise ApiError(404, "playback_source_missing", "绘本不存在")
     anchor_job, _ = anchor
-    # SQLite stores second-precision text, while a bound datetime carries
-    # ".000000". Compare both sides through datetime() so the anchor is not older than itself.
-    instant = func.datetime(Job.created_at)
-    anchor_instant = func.datetime(anchor_job.created_at)
+    instant = Job.created_at
+    anchor_instant = anchor_job.created_at
+    if anchor_instant.tzinfo is None:
+        anchor_instant = anchor_instant.replace(tzinfo=timezone.utc)
     earlier = (
         await db.execute(
             ordered.where(

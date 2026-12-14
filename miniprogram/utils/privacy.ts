@@ -22,6 +22,9 @@ export function registerPrivacyPresenter(presenter: PrivacyPresenter | null): vo
 export function unregisterPrivacyPresenter(presenter: PrivacyPresenter): void {
   if (activePresenter === presenter) {
     activePresenter = null;
+    if (pendingPlatformResolves.length > 0 || pendingWaiters.length > 0) {
+      resolvePrivacyDecision(false);
+    }
   }
 }
 
