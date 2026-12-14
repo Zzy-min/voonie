@@ -320,3 +320,25 @@ test("account switch and logout clear records and ignore superseded loads", asyn
   assert.match(pageSrc, /await logoutUser\(\);\s*setCurrentUser\(null\);\s*clearAccountView\(\);/);
   assert.match(pageSrc, /onSuccess=\{\(user\) => \{\s*setCurrentUser\(user\);\s*clearAccountView\(\);/);
 });
+
+test("R3-7 & R3-12: AuthModal clears password, deleteMyData keeps credentials on failure, mediaUrl & formatDateKey stay safe", async (t) => {
+  const authSrc = await readFile(path.join(root, "components/AuthModal.tsx"), "utf8");
+  assert.match(authSrc, /setPassword\(""\);\s*setConfirmPassword\(""\);/);
+
+  const api = await vite.ssrLoadModule("/lib/api.ts?r3");
+  assert.equal(api.mediaUrl("//evil.example/x.png"), "");
+  assert.equal(api.mediaUrl("data:image/png;base64,AAA"), "data:image/png;base64,AAA");
+
+  const store = new Map([["voonie-device-id", "d1"], ["voonie-device-secret", "s1"]]);
+  globalThis.localStorage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify({ detail: "boom" }), { status: 500 }));
+  await assert.rejects(api.deleteMyData());
+  assert.equal(store.get("voonie-device-secret"), "s1");
+
+  const story = await vite.ssrLoadModule("/lib/story.ts?r3");
+  assert.equal(story.formatDateKey("2026-12-14"), "2026-12-14");
+});
