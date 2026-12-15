@@ -34,6 +34,16 @@
       "path": "pages/characters/index",
       "name": "日记角色",
       "description": "查看可选日记角色与形象"
+    },
+    {
+      "path": "pages/diary/index",
+      "name": "日记手帐阅读页",
+      "description": "在小程序内安全阅读指定日记的正文与绘本插画，不向外部对话返回正文"
+    },
+    {
+      "path": "pages/generation/index",
+      "name": "绘本生成进度页",
+      "description": "查看当前绘本异步生成进度、订阅完成通知并支持失败重试"
     }
   ]
 }

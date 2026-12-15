@@ -2,7 +2,7 @@
   "apis": [
     {
       "name": "openDiaryReview",
-      "description": "回顾日记与查看心情记录的页面入口。仅当用户要求查看自己的日记、回忆日历或指定日期/近期心情记录时调用。date只可来自用户明确给出的日期；未说明日期时省略。不会检索或返回记录，不适用于通用问答或外部任务。未登录或请求登录时改用openDiaryLogin。用户拒绝登录/授权时不调用任何接口。",
+      "description": "回顾日记与查看心情记录的页面入口。仅当用户要求打开回忆日历、某日日记或指定日期/近期心情记录页面时调用。date只可来自用户明确给出的日期；未说明日期时省略。不会检索或返回记录。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -32,7 +32,7 @@
     },
     {
       "name": "openDiaryLogin",
-      "description": "仅在用户说明尚未登录、未授权或明确请求登录以查看本人记录时提供真实登录页入口。不会自动登录或同意协议；拒绝登录后不得调用。可保留用户指定日期，登录成功后再回到该日。",
+      "description": "仅在用户说明尚未登录、未授权或明确请求登录以查看本人记录时提供真实登录页入口。不会自动登录或同意协议；拒绝登录后不得调用。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -57,6 +57,100 @@
       "_meta": {
         "ui": {
           "pagePath": "/pages/auth/index"
+        }
+      }
+    },
+    {
+      "name": "searchDiaryEntries",
+      "description": "按标题关键词、心情标签或日期范围检索本人日记元数据列表，返回带可点击蓝链的标题与日期，绝不返回日记正文。适用于“找一下我写某事的那篇日记”等检索场景。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "keyword": {
+            "type": "string",
+            "description": "标题或标签关键词，如 滕王阁序、火锅"
+          },
+          "mood": {
+            "type": "string",
+            "description": "情绪标签，如 平静、开心、疲惫"
+          },
+          "dateFrom": {
+            "type": "string",
+            "description": "起始日期 YYYY-MM-DD"
+          },
+          "dateTo": {
+            "type": "string",
+            "description": "结束日期 YYYY-MM-DD"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "total": { "type": "number" },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "diaryId": { "type": "string" },
+                "title": { "type": "string" },
+                "dateLabel": { "type": "string" },
+                "mood": { "type": "string" },
+                "pagePath": {
+                  "type": "string",
+                  "format": "page-link",
+                  "x-link-text-field": "title"
+                }
+              }
+            }
+          }
+        }
+      },
+      "_meta": {
+        "ui": {
+          "pagePath": "/pages/bookshelf/index"
+        }
+      }
+    },
+    {
+      "name": "getMoodSummary",
+      "description": "获取当前用户最近 N 天的脱敏情绪统计概览（记录篇数、活跃天数、主心情分布），不返回任何日记正文。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 90,
+            "description": "统计天数，默认 7 天"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "periodLabel": { "type": "string" },
+          "entryCount": { "type": "number" },
+          "activeDays": { "type": "number" },
+          "dominantMood": { "type": "string" },
+          "moodDistribution": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "mood": { "type": "string" },
+                "count": { "type": "number" }
+              }
+            }
+          }
+        }
+      },
+      "_meta": {
+        "ui": {
+          "pagePath": "/pages/calendar/index"
         }
       }
     }

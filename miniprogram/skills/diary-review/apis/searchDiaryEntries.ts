@@ -1,0 +1,93 @@
+// skills/diary-review/apis/searchDiaryEntries.ts — L1 日记元数据检索（严禁返回 full_content 正文）
+const { ensureSkillAuth } = require("../../shared/authMiddleware.js");
+const { skillRequest } = require("../../shared/apiClient.js");
+
+function isValidDate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number);
+  const check = new Date(Date.UTC(y, m - 1, d));
+  return y >= 1900 && y <= 2100 && check.getUTCFullYear() === y && check.getUTCMonth() === m - 1 && check.getUTCDate() === d;
+}
+
+function normalizeDateKey(raw: any): string {
+  const s = String(raw?.entry_date || raw?.created_at || "").trim();
+  const m = s.match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : "";
+}
+
+function invalid(text = "检索参数无效，请提供有效的关键词、情绪标签或 YYYY-MM-DD 日期范围。") {
+  return { isError: true, content: [{ type: "text", text }] };
+}
+
+(module as any).exports = async function searchDiaryEntries(args: Record<string, any> = {}) {
+  const allowed = ["keyword", "mood", "dateFrom", "dateTo"];
+  if (!args || typeof args !== "object" || Array.isArray(args) || Object.keys(args).some((k) => !allowed.includes(k))) {
+    return invalid();
+  }
+  const keyword = args.keyword !== undefined ? String(args.keyword).trim() : "";
+  const mood = args.mood !== undefined ? String(args.mood).trim() : "";
+  const dateFrom = args.dateFrom;
+  const dateTo = args.dateTo;
+
+  if (keyword.length > 80 || /[\u0000-\u001f]/.test(keyword)) return invalid();
+  if (mood.length > 24 || /[\u0000-\u001f]/.test(mood)) return invalid();
+  if (dateFrom !== undefined && !isValidDate(dateFrom)) return invalid();
+  if (dateTo !== undefined && !isValidDate(dateTo)) return invalid();
+
+  const auth = await ensureSkillAuth();
+  if (!auth.ok) return auth.response;
+
+  let diaries: any[] = [];
+  try {
+    const res = await skillRequest("/api/v1/diaries");
+    diaries = Array.isArray(res) ? res : [];
+  } catch {
+    return {
+      isError: false,
+      content: [{ type: "text", text: "暂时未能获取日记列表，请点击下方小程序卡片进入书架查看。" }],
+      structuredContent: { total: 0, items: [] },
+      handoff: { query: "fromAgent=1" },
+    };
+  }
+
+  const kwLower = keyword.toLowerCase();
+  const filtered = diaries.filter((d) => {
+    if (!d || typeof d !== "object") return false;
+    const dateKey = normalizeDateKey(d);
+    if (dateFrom && (!dateKey || dateKey < dateFrom)) return false;
+    if (dateTo && (!dateKey || dateKey > dateTo)) return false;
+    if (mood && String(d.mood || "").trim() !== mood) return false;
+    if (kwLower) {
+      const title = String(d.title || "").toLowerCase();
+      const itemMood = String(d.mood || "").toLowerCase();
+      const tags = Array.isArray(d.tags) ? d.tags.join(" ").toLowerCase() : "";
+      if (!title.includes(kwLower) && !itemMood.includes(kwLower) && !tags.includes(kwLower)) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  const items = filtered.slice(0, 15).map((d) => {
+    const id = String(d.id || d.job_id || "");
+    const dateLabel = String(d.date_label || normalizeDateKey(d) || "近期记录");
+    return {
+      diaryId: id,
+      title: String(d.title || "未命名手帐"),
+      dateLabel,
+      mood: String(d.mood || "平静"),
+      pagePath: `/pages/diary/index?id=${encodeURIComponent(id)}&fromAgent=1`,
+    };
+  });
+
+  const text = items.length > 0
+    ? `为你找到 ${filtered.length} 条匹配的日记元数据（点击蓝链或下方卡片可在小程序内阅读正文）。`
+    : "暂未检索到匹配的日记标题或心情标签，可以点击下方卡片进入书架按日期浏览。";
+
+  return {
+    isError: false,
+    content: [{ type: "text", text }],
+    structuredContent: { total: filtered.length, items },
+    handoff: { query: "fromAgent=1" },
+  };
+};

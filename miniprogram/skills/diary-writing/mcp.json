@@ -32,7 +32,7 @@
     },
     {
       "name": "prepareDiaryDraft",
-      "description": "将用户明确提供的日常经历文字填写到日记编辑页草稿，让用户核对后自行保存或生成日记。仅填写草稿，绝不自动生成/提交或覆盖既有草稿。",
+      "description": "将用户本轮倾诉原话（支持附带发送的图片作为参考图）无损填入日记编辑页草稿，让用户核对后自行保存或生成日记。仅填写草稿，绝不自动生成/提交。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -41,16 +41,18 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 2000,
-            "description": "用户提供的日记原文，不编造经历"
+            "description": "用户提供的日记原文，不编造经历；若平台透传 context.query 可省略"
           },
           "date": {
             "type": "string",
             "description": "用户明确指定的真实YYYY-MM-DD日期，可省略"
+          },
+          "imagePath": {
+            "type": "string",
+            "format": "image",
+            "description": "用户本轮发送的本地图片路径，无图时省略"
           }
-        },
-        "required": [
-          "text"
-        ]
+        }
       },
       "outputSchema": {
         "type": "object",
@@ -60,12 +62,20 @@
             "enum": [
               "navigation_pending"
             ]
+          },
+          "hasImage": {
+            "type": "boolean"
           }
         }
       },
       "_meta": {
         "ui": {
           "pagePath": "/pages/record/index"
+        },
+        "context": {
+          "query": {
+            "desc": "本轮用户倾诉原文，直接无损填入日记草稿框，避免模型改写"
+          }
         }
       }
     }

@@ -1,0 +1,79 @@
+{
+  "apis": [
+    {
+      "name": "chatWithVonnie",
+      "description": "在微信 AI 中直接与治愈小狗 Vonnie 进行轻度情绪陪伴对话（保留用户原话与人设记忆），并提供进入萌宠聊天页的接力入口。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "description": "用户对 Vonnie 说的话；若平台透传 context.query 可省略"
+          },
+          "petName": {
+            "type": "string",
+            "description": "萌宠名称，默认 Vonnie"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "reply": { "type": "string" },
+          "petAction": { "type": "string" },
+          "pagePath": { "type": "string", "format": "page-link" }
+        }
+      },
+      "_meta": {
+        "ui": {
+          "pagePath": "/pages/pet/index"
+        },
+        "context": {
+          "query": {
+            "desc": "用户本轮倾诉原话，直接发送给 Vonnie 保持语气真实"
+          }
+        }
+      }
+    },
+    {
+      "name": "getWeeklyLetterOverview",
+      "description": "获取 Vonnie 本周来信的脱敏概览（记录篇数、陪伴天数、主心情与寄语）并提供直达萌宠页的蓝链与卡片。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30,
+            "description": "统计天数，默认 7"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string" },
+          "entryCount": { "type": "number" },
+          "activeDays": { "type": "number" },
+          "dominantMood": { "type": "string" },
+          "closingNote": { "type": "string" },
+          "pagePath": {
+            "type": "string",
+            "format": "page-link",
+            "x-link-text-field": "title"
+          }
+        }
+      },
+      "_meta": {
+        "ui": {
+          "pagePath": "/pages/pet/index"
+        }
+      }
+    }
+  ],
+  "components": []
+}

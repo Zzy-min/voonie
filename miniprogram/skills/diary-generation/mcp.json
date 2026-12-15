@@ -1,0 +1,98 @@
+{
+  "apis": [
+    {
+      "name": "triggerDiaryGeneration",
+      "description": "当用户明确要求“把这段话生成绘本日记”时调用：保存文字条目、发起绘本异步生成任务，并拉起完成提醒订阅授权。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 2000,
+            "description": "日记正文；若平台透传 context.query 可省略"
+          },
+          "date": {
+            "type": "string",
+            "description": "用户指定的 YYYY-MM-DD 日期，未指定则省略"
+          },
+          "stylePreset": {
+            "type": "string",
+            "enum": ["warm_watercolor", "chibi_manga", "anime_cel", "retro_comic"],
+            "description": "画风预设"
+          },
+          "aspectRatio": {
+            "type": "string",
+            "enum": ["4:3", "1:1", "3:4"],
+            "description": "绘本比例"
+          },
+          "imagePath": {
+            "type": "string",
+            "format": "image",
+            "description": "用户发送的参考图路径"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "description": "用户是否已明确确认立即生成"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "jobId": { "type": "string" },
+          "entryId": { "type": "string" },
+          "status": { "type": "string" },
+          "subscribeAccepted": { "type": "boolean" },
+          "pagePath": { "type": "string", "format": "page-link" }
+        }
+      },
+      "_meta": {
+        "ui": {
+          "pagePath": "/pages/generation/index"
+        },
+        "context": {
+          "query": {
+            "desc": "用户本轮日记原话"
+          }
+        }
+      }
+    },
+    {
+      "name": "checkGenerationJob",
+      "description": "查询指定绘本生成任务的进度与结果；完成后返回直达日记阅读页的 page-link 蓝链。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "jobId": {
+            "type": "string",
+            "description": "triggerDiaryGeneration 返回的任务 ID"
+          }
+        },
+        "required": ["jobId"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "jobId": { "type": "string" },
+          "status": { "type": "string" },
+          "progress": { "type": "number" },
+          "title": { "type": "string" },
+          "pagePath": {
+            "type": "string",
+            "format": "page-link",
+            "x-link-text-field": "title"
+          }
+        }
+      },
+      "_meta": {
+        "ui": {
+          "pagePath": "/pages/generation/index"
+        }
+      }
+    }
+  ],
+  "components": []
+}

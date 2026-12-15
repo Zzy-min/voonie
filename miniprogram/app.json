@@ -62,21 +62,41 @@
   "sitemapLocation": "sitemap.json",
   "agent": {
     "instruction": "skills/AGENTS.md",
+    "events": {
+      "agentReply": {
+        "desc": "接收每轮最终回复与原子接口调用链，用于 Voling 小微意图命中率分析与异常排查"
+      }
+    },
     "skills": [
       {
         "name": "diary-review",
-        "description": "打开当前用户指定日期的日记与心情记录；不向AI返回日记内容",
+        "description": "检索本人日记元数据、查看脱敏情绪统计与回忆日历入口；不向AI返回日记正文",
         "path": "skills/diary-review"
       },
       {
         "name": "diary-writing",
-        "description": "填写个人日记草稿并进入创建流程；用户在小程序中核对、保存或生成",
+        "description": "无损透传原话与参考图预填日记草稿，并进入编辑页确认",
         "path": "skills/diary-writing"
       },
       {
         "name": "voling-pages",
         "description": "浏览本人日记列表与书架、萌宠状态、个人资料和日记角色，均为页面入口",
         "path": "skills/voling-pages"
+      },
+      {
+        "name": "diary-generation",
+        "description": "发起绘本异步生成、查询进度与拉起完成订阅提醒",
+        "path": "skills/diary-generation"
+      },
+      {
+        "name": "pet-companion",
+        "description": "在微信 AI 内与 Vonnie 进行情绪陪伴对话并查看本周来信摘要",
+        "path": "skills/pet-companion"
+      },
+      {
+        "name": "character-style",
+        "description": "浏览并切换默认日记主角与绘本画风",
+        "path": "skills/character-style"
       }
     ],
     "pageMetadata": "page-meta.json"

@@ -1,0 +1,68 @@
+{
+  "apis": [
+    {
+      "name": "listDiaryCharacters",
+      "description": "查看当前可用的官方日记主角（小夏、阿澈、南乔、木木）、用户自建角色以及绘本画风选项（治愈水彩、软萌 Q 版、日系手绘、复古手帐）。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "activeCharacterId": { "type": "string" },
+          "characters": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string" },
+                "tagline": { "type": "string" },
+                "isOfficial": { "type": "boolean" },
+                "active": { "type": "boolean" }
+              }
+            }
+          },
+          "pagePath": { "type": "string", "format": "page-link" }
+        }
+      },
+      "_meta": {
+        "ui": {
+          "pagePath": "/pages/characters/index"
+        }
+      }
+    },
+    {
+      "name": "setDefaultCharacter",
+      "description": "将默认日记主角切换为指定的官方角色（小夏/阿澈/南乔/木木）或用户自建角色，减少页面跳转成本。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "characterId": {
+            "type": "string",
+            "description": "官方角色 ID（official:xia / official:chen / official:nan / official:mu）、角色名（如 小夏）或用户自建角色 ID"
+          }
+        },
+        "required": ["characterId"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string" },
+          "activeCharacterId": { "type": "string" },
+          "name": { "type": "string" },
+          "pagePath": { "type": "string", "format": "page-link" }
+        }
+      },
+      "_meta": {
+        "ui": {
+          "pagePath": "/pages/characters/index"
+        }
+      }
+    }
+  ],
+  "components": []
+}

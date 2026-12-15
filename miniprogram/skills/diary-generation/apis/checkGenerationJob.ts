@@ -1,0 +1,66 @@
+// skills/diary-generation/apis/checkGenerationJob.ts — 查询绘本生成进度并在完成后直达阅读页蓝链
+const { ensureSkillAuth } = require("../../shared/authMiddleware.js");
+const { skillRequest } = require("../../shared/apiClient.js");
+
+(module as any).exports = async function checkGenerationJob(args: Record<string, any> = {}) {
+  const allowed = ["jobId"];
+  if (!args || typeof args !== "object" || Array.isArray(args) || Object.keys(args).some((k) => !allowed.includes(k))) {
+    return { isError: true, content: [{ type: "text", text: "参数无效；请提供有效的生成任务 jobId。" }] };
+  }
+  const jobId = typeof args.jobId === "string" ? args.jobId.trim() : "";
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(jobId)) {
+    return { isError: true, content: [{ type: "text", text: "jobId 格式无效。" }] };
+  }
+
+  const auth = await ensureSkillAuth();
+  if (!auth.ok) return auth.response;
+
+  const job = await skillRequest(`/api/v1/jobs/${encodeURIComponent(jobId)}`);
+  const status = String(job?.status || "unknown");
+  const progress = typeof job?.progress === "number" ? job.progress : undefined;
+  const diaryId = String(job?.diary_id || (status === "succeeded" ? job?.job_id || jobId : ""));
+
+  if (status === "succeeded" && diaryId) {
+    const title = "打开刚生成的日记绘本";
+    const pagePath = `/pages/diary/index?id=${encodeURIComponent(diaryId)}&fromAgent=1`;
+    return {
+      isError: false,
+      content: [{ type: "text", text: "你的日记绘本已经画好啦！点击蓝链或下方卡片即可进入手帐阅读页查看。" }],
+      structuredContent: {
+        jobId,
+        status,
+        progress: 100,
+        title,
+        pagePath,
+      },
+      handoff: { query: `jobId=${encodeURIComponent(jobId)}&fromAgent=1` },
+    };
+  }
+
+  if (status === "failed") {
+    return {
+      isError: false,
+      content: [{ type: "text", text: "本次绘本生成遇到了一点小插曲，请点击下方卡片进入进度页点击重试，文字记录已安全保留。" }],
+      structuredContent: {
+        jobId,
+        status,
+        title: "查看生成进度并重试",
+        pagePath: `/pages/generation/index?jobId=${encodeURIComponent(jobId)}&fromAgent=1`,
+      },
+      handoff: { query: `jobId=${encodeURIComponent(jobId)}&fromAgent=1` },
+    };
+  }
+
+  return {
+    isError: false,
+    content: [{ type: "text", text: `Vonnie 正在为你绘制中（状态：${status}${progress !== undefined ? `，进度 ${progress}%` : ""}），可以稍后再问我或点卡片查看实时进度。` }],
+    structuredContent: {
+      jobId,
+      status,
+      progress: progress ?? 0,
+      title: "查看绘本生成进度",
+      pagePath: `/pages/generation/index?jobId=${encodeURIComponent(jobId)}&fromAgent=1`,
+    },
+    handoff: { query: `jobId=${encodeURIComponent(jobId)}&fromAgent=1` },
+  };
+};

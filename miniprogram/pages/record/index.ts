@@ -137,6 +137,25 @@ Page({
       if (owner !== diaryDraftKey() || this.data.isRecording || this.data.isUploading || this.data.textSubmitting) return;
       if (target.date) this.setData({targetEntryDate: target.date});
       if (target.text !== undefined) this.onDraftTextInput({detail:{value:target.text}} as WechatMiniprogram.Input);
+      if (target.imagePath && this.data.references.length < 3 && !this.data.references.some((item: any) => item.path === target.imagePath)) {
+        const refKey = ensureIdempotencyKey();
+        this.persistReference(target.imagePath, refKey).then((savedPath) => {
+          if (owner !== diaryDraftKey() || !this.pageActive || this.data.references.length >= 3) return;
+          const next = this.data.references.concat([{
+            key: refKey,
+            path: savedPath,
+            id: "",
+            entryId: "",
+            type: "combined" as const,
+            typeLabel: "综合参考",
+            includeInContent: true,
+            progress: 0,
+            status: "ready",
+            missing: false,
+          }]);
+          this.saveReferences(next);
+        }).catch(() => {});
+      }
     };
     if (target.text !== undefined && (this.data.draftText || this.data.tempAudioPath || this.data.references.length)) {
       wx.showModal({title:"保留当前草稿？",content:"已有未完成内容。是否用这次提供的文字替换草稿？不会生成或提交日记。",confirmText:"替换草稿",cancelText:"保留原稿",success:(result)=>{if(result.confirm) apply();}});
