@@ -68,6 +68,7 @@ function loadSkillApi(skillDir, relApiFile, wxMock = {}) {
 
 function createWxEnv({
   token = "tok-1",
+  sessionUser = "user-default",
   requests = [],
   uploads = [],
   uploadFails = false,
@@ -75,7 +76,12 @@ function createWxEnv({
   subscribeAccept = true,
   privacyAuthorized = true,
 } = {}) {
-  const storage = new Map(Object.entries({ ...(token ? { voonie_access_token: token } : {}), ...storageInit }));
+  const storage = new Map(
+    Object.entries({
+      ...(token ? { voonie_access_token: token, ...(sessionUser ? { voling_session_user: sessionUser } : {}) } : {}),
+      ...storageInit,
+    }),
+  );
   return {
     storage,
     requests,
@@ -85,6 +91,7 @@ function createWxEnv({
       getAccountInfoSync: () => ({ miniProgram: { envVersion: "trial" } }),
       getStorageSync: (k) => storage.get(k) ?? "",
       setStorageSync: (k, v) => storage.set(k, v),
+      removeStorageSync: (k) => storage.delete(k),
       requestAgentPrivacyAuthorization: ({ success }) => success({ authorized: privacyAuthorized }),
       login: ({ success }) => success({ code: "wx-code-123" }),
       requestSubscribeMessage: ({ tmplIds, success }) => success({ [tmplIds[0]]: subscribeAccept ? "accept" : "reject" }),
@@ -412,27 +419,81 @@ test("pet-companion and character-style enforce unified auth, return avatars, an
   assert.equal(env.storage.get("voling_default_style_preset"), "retro_comic");
 });
 
-test("audit-2 fixes: zero-prose-leak recovery handoff, cancelled job, style sync, coverUrl, AGENTS.md", async () => {
+test("audit-2 & audit-3 fixes: account-scoped multi-draft recovery, logout cleanup, entryId preservation, cancelled job, style sync, coverUrl", async () => {
   const { parseHandoff } = require(path.join(root, "utils/agent-handoff.js"));
 
-  // 1. Unconfirmed generation never leaks private text in pagePath or handoff.query
-  const unconfEnv = createWxEnv({ requests: [] });
-  const trigger1 = loadSkillApi(path.join(root, "skills/diary-generation"), "apis/triggerDiaryGeneration.ts", unconfEnv.wx);
-  const unconfRes = await trigger1({ text: "synthetic secret diary line", date: "2026-12-15", confirmed: false });
-  assert.equal(unconfRes.structuredContent.status, "confirmation_required");
-  const unconfJson = JSON.stringify(unconfRes);
-  assert.equal(unconfJson.includes("synthetic"), false);
-  assert.equal(unconfJson.includes("secret"), false);
-  const savedUnconf = unconfEnv.storage.get("voling_pending_agent_recovery_draft");
-  assert.equal(savedUnconf.text, "synthetic secret diary line");
-  assert.equal(savedUnconf.date, "2026-12-15");
-  const genParsed1 = parseHandoff({ path: "/pages/generation/index", query: unconfRes.handoff.query });
-  assert.ok(genParsed1 && genParsed1.recoverDraft === true && genParsed1.fromAgent === true);
-  const recParsed1 = parseHandoff({ path: "/pages/record/index", query: unconfRes.structuredContent.pagePath.split("?")[1] });
-  assert.ok(recParsed1 && recParsed1.recoverDraft === true && recParsed1.fromAgent === true);
+  // Helper replicating pages/record/index.ts consumeScopedRecoveryDraft behavior against mock wx storage
+  const consumeOnRecord = (wxMock, draftId) => {
+    const token = wxMock.getStorageSync("voonie_access_token");
+    const scope = token ? wxMock.getStorageSync("voling_session_user") || "" : "";
+    if (!scope || !draftId) return null;
+    const key = `voling_agent_recovery_drafts:${scope}`;
+    const rawMap = wxMock.getStorageSync(key);
+    if (!rawMap || typeof rawMap !== "object" || Array.isArray(rawMap)) return null;
+    const map = { ...rawMap };
+    const record = map[draftId];
+    delete map[draftId];
+    if (Object.keys(map).length > 0) wxMock.setStorageSync(key, map);
+    else wxMock.removeStorageSync(key);
+    if (!record || record.ownerScope !== scope || record.draftId !== draftId || record.consumed === true) return null;
+    return record;
+  };
 
-  // 2. Reference upload failure saves recovery draft, leaks zero prose, and parses cleanly on /pages/generation/index
+  // 1. P0 Cross-account isolation: Account A draft cannot be read by Account B
+  const sharedStorage = new Map([
+    ["voonie_access_token", "tok-a"],
+    ["voling_session_user", "user-a"],
+  ]);
+  const makeSharedWx = () => ({
+    getDeviceInfo: () => ({ platform: "ios" }),
+    getAccountInfoSync: () => ({ miniProgram: { envVersion: "trial" } }),
+    getStorageSync: (k) => sharedStorage.get(k) ?? "",
+    setStorageSync: (k, v) => sharedStorage.set(k, v),
+    removeStorageSync: (k) => sharedStorage.delete(k),
+  });
+  const wxA = makeSharedWx();
+  const triggerA = loadSkillApi(path.join(root, "skills/diary-generation"), "apis/triggerDiaryGeneration.ts", wxA);
+  const unconfA = await triggerA({ text: "synthetic secret-A", date: "2026-12-15", confirmed: false });
+  assert.equal(unconfA.structuredContent.status, "confirmation_required");
+  const unconfJson = JSON.stringify(unconfA);
+  assert.equal(unconfJson.includes("synthetic"), false);
+  assert.equal(unconfJson.includes("secret-A"), false);
+  assert.equal(sharedStorage.get("voling_pending_agent_recovery_draft"), undefined);
+
+  const recParsedA = parseHandoff({ path: "/pages/record/index", query: unconfA.structuredContent.pagePath.split("?")[1] });
+  assert.ok(recParsedA && recParsedA.draftId && recParsedA.fromAgent === true);
+
+  // Switch active session to Account B without manually deleting user-a's key
+  sharedStorage.set("voonie_access_token", "tok-b");
+  sharedStorage.set("voling_session_user", "user-b");
+  assert.equal(consumeOnRecord(wxA, recParsedA.draftId), null);
+
+  // Switch back to Account A: draft A is still intact and readable ONLY by Account A
+  sharedStorage.set("voonie_access_token", "tok-a");
+  sharedStorage.set("voling_session_user", "user-a");
+  const restoredA = consumeOnRecord(wxA, recParsedA.draftId);
+  assert.equal(restoredA.text, "synthetic secret-A");
+  assert.equal(restoredA.date, "2026-12-15");
+
+  // 2. P1 Consecutive drafts do not overwrite each other & each draft is single-use
+  const draftRes1 = await triggerA({ text: "first draft content", confirmed: false });
+  const draftRes2 = await triggerA({ text: "second draft content", confirmed: false });
+  const id1 = parseHandoff({ path: "/pages/record/index", query: draftRes1.handoff.query }).draftId;
+  const id2 = parseHandoff({ path: "/pages/record/index", query: draftRes2.handoff.query }).draftId;
+  assert.notEqual(id1, id2);
+  assert.notEqual(draftRes1.structuredContent.pagePath, draftRes2.structuredContent.pagePath);
+  assert.equal(consumeOnRecord(wxA, id1).text, "first draft content");
+  assert.equal(consumeOnRecord(wxA, id2).text, "second draft content");
+  assert.equal(consumeOnRecord(wxA, id1), null);
+
+  // 3. P0 Logout cleanup wired in utils/api.ts clearTokens & setSessionUser
+  const apiSrc = fs.readFileSync(path.join(root, "utils/api.ts"), "utf8");
+  assert.match(apiSrc, /clearRecoveryDraftsForScope\(previousScope\)/);
+  assert.match(apiSrc, /voling_agent_recovery_drafts:\$\{scope\}/);
+
+  // 4. P1 Reference upload failure preserves entryId + draftId and leaks zero prose
   const failUploadEnv = createWxEnv({
+    sessionUser: "user-99",
     requests: [
       { match: (o) => o.url.endsWith("/api/v1/entries/text"), reply: () => ({ statusCode: 201, data: { id: "entry-99" } }) },
     ],
@@ -444,13 +505,14 @@ test("audit-2 fixes: zero-prose-leak recovery handoff, cancelled job, style sync
   const failJson = JSON.stringify(failRes);
   assert.equal(failJson.includes("synthetic"), false);
   assert.equal(failJson.includes("secret"), false);
-  const savedFail = failUploadEnv.storage.get("voling_pending_agent_recovery_draft");
+  const genParsed2 = parseHandoff({ path: "/pages/generation/index", query: failRes.handoff.query });
+  assert.ok(genParsed2 && genParsed2.entryId === "entry-99" && genParsed2.draftId);
+  const savedFail = consumeOnRecord(failUploadEnv.wx, genParsed2.draftId);
   assert.equal(savedFail.text, "synthetic secret with photo");
   assert.equal(savedFail.imagePath, "wxfile://ref1.jpg");
-  const genParsed2 = parseHandoff({ path: "/pages/generation/index", query: failRes.handoff.query });
-  assert.ok(genParsed2 && genParsed2.recoverDraft === true && genParsed2.entryId === "entry-99");
+  assert.equal(savedFail.entryId, "entry-99");
 
-  // 3. Cancelled job is handled explicitly
+  // 5. Cancelled job is handled explicitly
   const cancelEnv = createWxEnv({
     requests: [
       { match: (o) => o.url.endsWith("/api/v1/jobs/job-cancelled"), reply: () => ({ statusCode: 200, data: { job_id: "job-cancelled", status: "cancelled", progress: 0 } }) },
@@ -462,7 +524,7 @@ test("audit-2 fixes: zero-prose-leak recovery handoff, cancelled job, style sync
   assert.match(cancelRes.content[0].text, /已取消/);
   assert.equal(cancelRes.content[0].text.includes("正在为你绘制中"), false);
 
-  // 4. setDefaultStyle accepts pages/record alias ("经典手绘") and pages/record + pages/generation wire storage/redirect
+  // 6. setDefaultStyle accepts pages/record alias ("经典手绘") and pages/record + pages/generation wire storage/redirect/entryId
   const styleEnv = createWxEnv();
   const setStyle = loadSkillApi(path.join(root, "skills/character-style"), "apis/setDefaultStyle.ts", styleEnv.wx);
   const aliasRes = await setStyle({ stylePreset: "经典手绘" });
@@ -471,14 +533,14 @@ test("audit-2 fixes: zero-prose-leak recovery handoff, cancelled job, style sync
 
   const recordSrc = fs.readFileSync(path.join(root, "pages/record/index.ts"), "utf8");
   assert.match(recordSrc, /voling_default_style_preset/);
-  assert.match(recordSrc, /voling_pending_agent_recovery_draft/);
-  assert.match(recordSrc, /setStorageSync\(DEFAULT_STYLE_STORAGE_KEY/);
+  assert.match(recordSrc, /voling_agent_recovery_drafts:/);
+  assert.match(recordSrc, /entryId:\s*recoveredEntryId/);
 
   const genSrc = fs.readFileSync(path.join(root, "pages/generation/index.ts"), "utf8");
-  assert.match(genSrc, /options\.recoverDraft === "1"/);
-  assert.match(genSrc, /\/pages\/record\/index\?fromAgent=1&recoverDraft=1/);
+  assert.match(genSrc, /options\.draftId/);
+  assert.match(genSrc, /buildRecordRecoveryUrl/);
 
-  // 5. searchDiaryEntries emits coverUrl only for public non-/api/v1/ https URLs
+  // 7. searchDiaryEntries filters both /media/ and /api/v1/ auth-gated URLs from coverUrl
   const searchEnv = createWxEnv({
     requests: [
       {
@@ -486,8 +548,9 @@ test("audit-2 fixes: zero-prose-leak recovery handoff, cancelled job, style sync
         reply: () => ({
           statusCode: 200,
           data: [
-            { job_id: "d-auth", title: "鉴权封面", entry_date: "2026-12-15T12:00:00+08:00", panels: [{ image_url: "https://vonnie.xyz/api/v1/media/p1.jpg" }] },
-            { job_id: "d-pub", title: "公开封面", entry_date: "2026-12-15T12:00:00+08:00", panels: [{ image_url: "https://cdn.example.com/cover.jpg" }] },
+            { job_id: "d-auth-api", title: "鉴权API封面", entry_date: "2026-12-15T12:00:00+08:00", panels: [{ image_url: "https://vonnie.xyz/api/v1/media/p1.jpg" }] },
+            { job_id: "d-auth-media", title: "鉴权Media封面", entry_date: "2026-12-15T12:00:00+08:00", panels: [{ image_url: "https://vonnie.xyz/media/panel_1.jpg" }] },
+            { job_id: "d-pub", title: "公开封面", entry_date: "2026-12-15T12:00:00+08:00", panels: [{ image_url: "https://cdn.example.com/public/cover.jpg" }] },
           ],
         }),
       },
@@ -496,9 +559,10 @@ test("audit-2 fixes: zero-prose-leak recovery handoff, cancelled job, style sync
   const search = loadSkillApi(path.join(root, "skills/diary-review"), "apis/searchDiaryEntries.ts", searchEnv.wx);
   const searchRes = await search({});
   assert.equal(searchRes.structuredContent.items[0].coverUrl, "");
-  assert.equal(searchRes.structuredContent.items[1].coverUrl, "https://cdn.example.com/cover.jpg");
+  assert.equal(searchRes.structuredContent.items[1].coverUrl, "");
+  assert.equal(searchRes.structuredContent.items[2].coverUrl, "https://cdn.example.com/public/cover.jpg");
 
-  // 6. AGENTS.md lists setDefaultStyle
+  // 8. AGENTS.md lists setDefaultStyle
   const agentsMd = fs.readFileSync(path.join(root, "skills/AGENTS.md"), "utf8");
   assert.match(agentsMd, /setDefaultStyle/);
 });

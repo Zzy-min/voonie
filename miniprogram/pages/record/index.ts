@@ -17,6 +17,7 @@ import {
   findJobByKey,
   invalidateDiaryCache,
   registerLocalRecording,
+  getSessionScope,
 } from "../../utils/api";
 import { getNavInfo } from "../../utils/nav";
 import { ensurePrivacyAuthorized } from "../../utils/privacy";
@@ -37,7 +38,64 @@ const INSPIRATIONS = [
 const { parseHandoff } = require("../../utils/agent-handoff");
 
 const DEFAULT_STYLE_STORAGE_KEY = "voling_default_style_preset";
-const RECOVERY_DRAFT_STORAGE_KEY = "voling_pending_agent_recovery_draft";
+const RECOVERY_DRAFTS_PREFIX = "voling_agent_recovery_drafts:";
+const LEGACY_RECOVERY_DRAFT_KEY = "voling_pending_agent_recovery_draft";
+const RECOVERY_DRAFT_TTL_MS = 15 * 60 * 1000;
+const SAFE_ENTRY_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+
+function consumeScopedRecoveryDraft(draftId: string): { date?: string; text?: string; imagePath?: string; entryId?: string } | null {
+  try { wx.removeStorageSync(LEGACY_RECOVERY_DRAFT_KEY); } catch {}
+  const scope = getSessionScope();
+  if (!scope || !draftId) return null;
+  const key = `${RECOVERY_DRAFTS_PREFIX}${scope}`;
+  try {
+    const rawMap = wx.getStorageSync(key);
+    if (!rawMap || typeof rawMap !== "object" || Array.isArray(rawMap)) return null;
+    const map: Record<string, any> = { ...rawMap };
+    const record = map[draftId];
+    const now = Date.now();
+    delete map[draftId];
+    for (const [k, v] of Object.entries(map)) {
+      if (
+        !v ||
+        typeof v !== "object" ||
+        (v as any).consumed === true ||
+        (v as any).ownerScope !== scope ||
+        now - Number((v as any).updatedAt || 0) > RECOVERY_DRAFT_TTL_MS
+      ) {
+        delete map[k];
+      }
+    }
+    if (Object.keys(map).length > 0) wx.setStorageSync(key, map);
+    else wx.removeStorageSync(key);
+
+    if (
+      !record ||
+      typeof record !== "object" ||
+      record.ownerScope !== scope ||
+      record.draftId !== draftId ||
+      record.consumed === true ||
+      now - Number(record.updatedAt || 0) > RECOVERY_DRAFT_TTL_MS
+    ) {
+      return null;
+    }
+    const recoveredQuery: Record<string, string> = { fromAgent: "1" };
+    if (typeof record.date === "string" && record.date) recoveredQuery.date = record.date;
+    if (typeof record.text === "string" && record.text.trim()) recoveredQuery.text = record.text;
+    if (typeof record.imagePath === "string" && record.imagePath.trim()) recoveredQuery.imagePath = record.imagePath;
+    const validated = parseHandoff({ path: "/pages/record/index", query: recoveredQuery });
+    if (!validated) return null;
+    const entryId = typeof record.entryId === "string" && SAFE_ENTRY_ID_RE.test(record.entryId) ? record.entryId : "";
+    return {
+      date: validated.date,
+      text: validated.text,
+      imagePath: validated.imagePath,
+      entryId,
+    };
+  } catch {
+    return null;
+  }
+}
 const STYLE_LABEL_MAP: Record<"chibi_manga" | "warm_watercolor" | "anime_cel" | "retro_comic", string> = {
   chibi_manga: "经典手绘",
   warm_watercolor: "治愈水彩",
@@ -155,35 +213,36 @@ Page({
     this.agentDraftQuery = null;
     if (!rawTarget) return;
     let target = rawTarget;
-    if (rawTarget.recoverDraft) {
-      try {
-        const stored = wx.getStorageSync(RECOVERY_DRAFT_STORAGE_KEY);
-        wx.removeStorageSync(RECOVERY_DRAFT_STORAGE_KEY);
-        if (stored && typeof stored === "object" && !Array.isArray(stored)) {
-          const fresh = typeof stored.updatedAt !== "number" || Date.now() - stored.updatedAt <= 15 * 60 * 1000;
-          if (fresh) {
-            const recoveredQuery: Record<string, string> = { fromAgent: "1" };
-            if (typeof stored.date === "string" && stored.date) recoveredQuery.date = stored.date;
-            if (typeof stored.text === "string" && stored.text.trim()) recoveredQuery.text = stored.text;
-            if (typeof stored.imagePath === "string" && stored.imagePath.trim()) recoveredQuery.imagePath = stored.imagePath;
-            const validated = parseHandoff({ path: "/pages/record/index", query: recoveredQuery });
-            if (validated) {
-              target = {
-                ...rawTarget,
-                date: validated.date || rawTarget.date,
-                text: validated.text !== undefined ? validated.text : rawTarget.text,
-                imagePath: validated.imagePath || rawTarget.imagePath,
-              };
-            }
-          }
-        }
-      } catch {}
+    let recoveredEntryId = "";
+    if (rawTarget.draftId) {
+      const recovered = consumeScopedRecoveryDraft(rawTarget.draftId);
+      if (!recovered) return;
+      recoveredEntryId = recovered.entryId || "";
+      target = {
+        ...rawTarget,
+        date: recovered.date || rawTarget.date,
+        text: recovered.text !== undefined ? recovered.text : rawTarget.text,
+        imagePath: recovered.imagePath || rawTarget.imagePath,
+      };
     }
     const owner = diaryDraftKey();
     const apply = () => {
       if (owner !== diaryDraftKey() || this.data.isRecording || this.data.isUploading || this.data.textSubmitting) return;
       if (target.date) this.setData({targetEntryDate: target.date});
-      if (target.text !== undefined) this.onDraftTextInput({detail:{value:target.text}} as WechatMiniprogram.Input);
+      if (target.text !== undefined) {
+        this.onDraftTextInput({detail:{value:target.text}} as WechatMiniprogram.Input);
+        this.flushTextDraft();
+        if (recoveredEntryId) {
+          const existingDraft = readDiaryDraft(owner);
+          writeDiaryDraft(owner, Object.assign({}, existingDraft, {
+            text: target.text,
+            entryId: recoveredEntryId,
+            entryText: String(target.text).trim(),
+            status: "text-draft",
+            updatedAt: Date.now(),
+          }));
+        }
+      }
       if (target.imagePath && this.data.references.length < 3 && !this.data.references.some((item: any) => item.path === target.imagePath)) {
         const refKey = ensureIdempotencyKey();
         this.persistReference(target.imagePath, refKey).then((savedPath) => {

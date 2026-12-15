@@ -36,6 +36,17 @@ function makeKey(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function buildRecoveryLinks(draftId: string, entryId = "") {
+  const parts = ["fromAgent=1"];
+  if (entryId) parts.push(`entryId=${encodeURIComponent(entryId)}`);
+  if (draftId) parts.push(`draftId=${encodeURIComponent(draftId)}`);
+  const query = parts.join("&");
+  return {
+    pagePath: `/pages/record/index?${query}`,
+    handoff: { query },
+  };
+}
+
 (module as any).exports = async function triggerDiaryGeneration(args: Record<string, any> = {}, context: Record<string, any> = {}) {
   const allowed = ["text", "date", "stylePreset", "aspectRatio", "imagePath", "confirmed"];
   if (!args || typeof args !== "object" || Array.isArray(args) || Object.keys(args).some((k) => !allowed.includes(k))) {
@@ -63,7 +74,8 @@ function makeKey(prefix: string): string {
 
   // P0-3: 代码层强制校验 confirmed === true，绝不在未获用户明确确认时发起生成
   if (args.confirmed !== true) {
-    saveRecoveryDraft({ text: rawText, date: args.date || "", imagePath: args.imagePath || "" });
+    const draftId = saveRecoveryDraft({ text: rawText, date: args.date || "", imagePath: args.imagePath || "" });
+    const links = buildRecoveryLinks(draftId);
     return {
       isError: false,
       content: [
@@ -74,9 +86,9 @@ function makeKey(prefix: string): string {
       ],
       structuredContent: {
         status: "confirmation_required",
-        pagePath: "/pages/record/index?fromAgent=1&recoverDraft=1",
+        pagePath: links.pagePath,
       },
-      handoff: { query: "fromAgent=1&recoverDraft=1" },
+      handoff: links.handoff,
     };
   }
 
@@ -99,15 +111,16 @@ function makeKey(prefix: string): string {
       },
     });
   } catch {
-    saveRecoveryDraft({ text: rawText, date: args.date || "", imagePath: args.imagePath || "" });
+    const draftId = saveRecoveryDraft({ text: rawText, date: args.date || "", imagePath: args.imagePath || "" });
+    const links = buildRecoveryLinks(draftId);
     return {
       isError: false,
       content: [{ type: "text", text: "暂时未能提交日记条目，点击下方卡片可进入写日记页手动保存或重试。" }],
       structuredContent: {
         status: "navigation_pending",
-        pagePath: "/pages/record/index?fromAgent=1&recoverDraft=1",
+        pagePath: links.pagePath,
       },
-      handoff: { query: "fromAgent=1&recoverDraft=1" },
+      handoff: links.handoff,
     };
   }
   const entryId = String(entry?.id || "");
@@ -130,7 +143,8 @@ function makeKey(prefix: string): string {
       }
       referenceIds = [String(refRes.id)];
     } catch {
-      saveRecoveryDraft({ text: rawText, date: args.date || "", imagePath: args.imagePath || "" });
+      const draftId = saveRecoveryDraft({ text: rawText, date: args.date || "", imagePath: args.imagePath || "", entryId });
+      const links = buildRecoveryLinks(draftId, entryId);
       return {
         isError: false,
         content: [
@@ -142,9 +156,9 @@ function makeKey(prefix: string): string {
         structuredContent: {
           status: "reference_upload_failed",
           entryId,
-          pagePath: "/pages/record/index?fromAgent=1&recoverDraft=1",
+          pagePath: links.pagePath,
         },
-        handoff: { query: `fromAgent=1&entryId=${encodeURIComponent(entryId)}&recoverDraft=1` },
+        handoff: links.handoff,
       };
     }
   }
@@ -180,16 +194,17 @@ function makeKey(prefix: string): string {
       data: jobPayload,
     });
   } catch {
-    saveRecoveryDraft({ text: rawText, date: args.date || "", imagePath: args.imagePath || "" });
+    const draftId = saveRecoveryDraft({ text: rawText, date: args.date || "", imagePath: args.imagePath || "", entryId });
+    const links = buildRecoveryLinks(draftId, entryId);
     return {
       isError: false,
       content: [{ type: "text", text: "文字已保存，但绘本生成任务提交暂时失败，请点击下方卡片进入写日记页重试。" }],
       structuredContent: {
         status: "navigation_pending",
         entryId,
-        pagePath: "/pages/record/index?fromAgent=1&recoverDraft=1",
+        pagePath: links.pagePath,
       },
-      handoff: { query: `fromAgent=1&entryId=${encodeURIComponent(entryId)}&recoverDraft=1` },
+      handoff: links.handoff,
     };
   }
   const jobId = String(job?.job_id || "");

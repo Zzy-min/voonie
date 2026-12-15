@@ -154,11 +154,19 @@ export function invalidateDiaryCache() {
   diaryRefreshAt.clear();
 }
 
+function clearRecoveryDraftsForScope(scope: string) {
+  try {
+    if (scope) wx.removeStorageSync(`voling_agent_recovery_drafts:${scope}`);
+    wx.removeStorageSync("voling_pending_agent_recovery_draft");
+  } catch {}
+}
+
 function setSessionUser(id: string) {
   const previous = wx.getStorageSync("voling_session_user") || "";
   if (id !== previous) {
     wx.setStorageSync("voling_session_user", id);
     if (previous) {
+      clearRecoveryDraftsForScope(previous);
       accountRevision += 1;
       sessionRevision += 1;
       invalidateDiaryCache();
@@ -342,11 +350,13 @@ function storeTokens(access: string, refresh?: string) {
 }
 
 export function clearTokens() {
+  const previousScope = wx.getStorageSync("voling_session_user") || "";
   sessionRevision++;
   cachedAccessToken = undefined;
   wx.removeStorageSync(ACCESS_TOKEN_KEY);
   wx.removeStorageSync(REFRESH_TOKEN_KEY);
   wx.removeStorageSync("voling_session_user");
+  clearRecoveryDraftsForScope(previousScope);
   accountRevision += 1;
   invalidateDiaryCache();
   mediaDownloadCache.clear();

@@ -12,7 +12,7 @@ function isValidDate(value: unknown): value is string {
 
 function extractPublicCoverUrl(diary: any): string {
   const candidate = String(diary?.cover_url || diary?.panels?.[0]?.image_url || "").trim();
-  if (!/^https:\/\//i.test(candidate) || candidate.includes("/api/v1/")) {
+  if (!/^https:\/\//i.test(candidate) || /\/(api\/v1|media)\//i.test(candidate)) {
     return "";
   }
   return candidate;

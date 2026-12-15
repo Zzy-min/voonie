@@ -8,7 +8,11 @@ const REFRESH_TOKEN_KEY = "voonie_refresh_token";
 const DEVICE_KEY = "voonie_device_id";
 const ACTIVE_CHARACTER_KEY = "voling_active_character_id";
 const DEFAULT_STYLE_KEY = "voling_default_style_preset";
-const RECOVERY_DRAFT_KEY = "voling_pending_agent_recovery_draft";
+const SESSION_USER_KEY = "voling_session_user";
+const RECOVERY_DRAFTS_PREFIX = "voling_agent_recovery_drafts:";
+const LEGACY_RECOVERY_DRAFT_KEY = "voling_pending_agent_recovery_draft";
+const RECOVERY_DRAFT_TTL_MS = 15 * 60 * 1000;
+const MAX_RECOVERY_DRAFTS = 10;
 const DIARY_NOTIFY_PREF_KEY = "voling_diary_notify_enabled";
 const DIARY_READY_SUBSCRIBE_TMPL_ID = "yiKuT3wuhrHE9XNL9-dC_c4FBmQZIQG0mp-9cgqNaRk";
 
@@ -64,9 +68,70 @@ function getRefreshToken(): string {
   }
 }
 
-function setTokens(accessToken: string, refreshToken?: string): void {
+function decodeJwtSub(token: string): string {
+  try {
+    const parts = String(token || "").split(".");
+    if (parts.length < 2) return "";
+    const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = b64 + "===".slice((b64.length + 3) % 4);
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bits = 0;
+    let bitCount = 0;
+    const bytes: number[] = [];
+    for (let i = 0; i < padded.length; i++) {
+      const ch = padded[i];
+      if (ch === "=") break;
+      const idx = alphabet.indexOf(ch);
+      if (idx < 0) return "";
+      bits = (bits << 6) | idx;
+      bitCount += 6;
+      if (bitCount >= 8) {
+        bitCount -= 8;
+        bytes.push((bits >>> bitCount) & 0xff);
+      }
+    }
+    let utf8 = "";
+    for (let i = 0; i < bytes.length; i++) {
+      utf8 += `%${bytes[i].toString(16).padStart(2, "0")}`;
+    }
+    const payload = JSON.parse(decodeURIComponent(utf8));
+    return typeof payload?.sub === "string" ? payload.sub.trim() : "";
+  } catch {
+    return "";
+  }
+}
+
+function getSessionUserScope(): string {
+  const token = getAccessToken();
+  if (!token) return "";
+  const w = getWx();
+  if (!w) return "";
+  try {
+    const stored = String(w.getStorageSync?.(SESSION_USER_KEY) || "").trim();
+    if (stored) return stored;
+    const sub = decodeJwtSub(token);
+    if (sub) {
+      w.setStorageSync?.(SESSION_USER_KEY, sub);
+      return sub;
+    }
+  } catch {}
+  return "";
+}
+
+function setTokens(accessToken: string, refreshToken?: string, userId?: string): void {
   const w = getWx();
   if (!w || typeof w.setStorageSync !== "function") return;
+  const nextUser = (userId && String(userId).trim()) || decodeJwtSub(accessToken);
+  if (nextUser) {
+    try {
+      const prevUser = String(w.getStorageSync?.(SESSION_USER_KEY) || "").trim();
+      if (prevUser && prevUser !== nextUser) {
+        w.removeStorageSync?.(`${RECOVERY_DRAFTS_PREFIX}${prevUser}`);
+        w.removeStorageSync?.(LEGACY_RECOVERY_DRAFT_KEY);
+      }
+      w.setStorageSync(SESSION_USER_KEY, nextUser);
+    } catch {}
+  }
   if (accessToken) w.setStorageSync(ACCESS_TOKEN_KEY, accessToken);
   if (refreshToken) w.setStorageSync(REFRESH_TOKEN_KEY, refreshToken);
 }
@@ -133,15 +198,52 @@ function setDefaultStylePreset(style: string): void {
   } catch {}
 }
 
-function saveRecoveryDraft(draft: { text: string; date?: string; imagePath?: string }): void {
+function saveRecoveryDraft(draft: { text: string; date?: string; imagePath?: string; entryId?: string }): string {
+  const scope = getSessionUserScope();
+  if (!scope) return "";
+  const w = getWx();
+  if (!w || typeof w.setStorageSync !== "function") return "";
   try {
-    getWx()?.setStorageSync?.(RECOVERY_DRAFT_KEY, {
+    const key = `${RECOVERY_DRAFTS_PREFIX}${scope}`;
+    const rawMap = w.getStorageSync?.(key);
+    const map: Record<string, any> = rawMap && typeof rawMap === "object" && !Array.isArray(rawMap) ? { ...rawMap } : {};
+    const now = Date.now();
+    for (const [k, v] of Object.entries(map)) {
+      if (
+        !v ||
+        typeof v !== "object" ||
+        (v as any).consumed === true ||
+        (v as any).ownerScope !== scope ||
+        now - Number((v as any).updatedAt || 0) > RECOVERY_DRAFT_TTL_MS
+      ) {
+        delete map[k];
+      }
+    }
+    const entries = Object.entries(map);
+    if (entries.length >= MAX_RECOVERY_DRAFTS) {
+      entries.sort((a, b) => Number((a[1] as any)?.updatedAt || 0) - Number((b[1] as any)?.updatedAt || 0));
+      while (entries.length >= MAX_RECOVERY_DRAFTS) {
+        const oldest = entries.shift();
+        if (oldest) delete map[oldest[0]];
+      }
+    }
+    const draftId = `dr_${now.toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    map[draftId] = {
+      draftId,
+      ownerScope: scope,
       text: draft.text,
       date: draft.date || "",
       imagePath: draft.imagePath || "",
-      updatedAt: Date.now(),
-    });
-  } catch {}
+      entryId: draft.entryId || "",
+      updatedAt: now,
+      consumed: false,
+    };
+    w.setStorageSync(key, map);
+    w.removeStorageSync?.(LEGACY_RECOVERY_DRAFT_KEY);
+    return draftId;
+  } catch {
+    return "";
+  }
 }
 
 function toLocalDateKey(iso: string, timeZone = "Asia/Shanghai"): string {
@@ -302,7 +404,8 @@ function skillUploadFile(
   REFRESH_TOKEN_KEY,
   ACTIVE_CHARACTER_KEY,
   DEFAULT_STYLE_KEY,
-  RECOVERY_DRAFT_KEY,
+  SESSION_USER_KEY,
+  RECOVERY_DRAFTS_PREFIX,
   DIARY_NOTIFY_PREF_KEY,
   DIARY_READY_SUBSCRIBE_TMPL_ID,
   OFFICIAL_CHARACTERS,
@@ -310,6 +413,7 @@ function skillUploadFile(
   resolveApiBase,
   getAccessToken,
   getRefreshToken,
+  getSessionUserScope,
   setTokens,
   getDeviceId,
   resolveMiniProgramState,

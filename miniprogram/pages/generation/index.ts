@@ -11,6 +11,14 @@ import {
   resolveMiniProgramState,
 } from "../../utils/subscribe";
 
+const { parseHandoff } = require("../../utils/agent-handoff");
+
+function buildRecordRecoveryUrl(draftId: string, entryId?: string): string {
+  const query: Record<string, string> = { fromAgent: "1", draftId };
+  if (entryId) query.entryId = entryId;
+  return parseHandoff({ path: "/pages/record/index", query })?.url || "/pages/record/index?fromAgent=1";
+}
+
 Page({
   ...homeShareHandlers,
   data: {
@@ -44,8 +52,8 @@ Page({
     });
 
     if (!this.data.jobId) {
-      if (options.recoverDraft === "1") {
-        wx.redirectTo({ url: "/pages/record/index?fromAgent=1&recoverDraft=1" });
+      if (options.draftId) {
+        wx.redirectTo({ url: buildRecordRecoveryUrl(options.draftId, options.entryId) });
         return;
       }
       // 无 jobId（异常直达页面）时也不伪造成功，展示可重试错误态
@@ -67,9 +75,9 @@ Page({
     const state = getApp<any>()?.globalData?.agentHandoffState;
     const id = typeof this.getPageId === "function" ? this.getPageId() : undefined;
     const target = state?.take(id, "pages/generation/index");
-    if (target && !target.jobId && target.recoverDraft) {
+    if (target && !target.jobId && target.draftId) {
       this._pollGen++;
-      wx.redirectTo({ url: "/pages/record/index?fromAgent=1&recoverDraft=1" });
+      wx.redirectTo({ url: buildRecordRecoveryUrl(target.draftId, target.entryId) });
     }
   },
 

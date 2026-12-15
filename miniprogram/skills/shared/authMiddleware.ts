@@ -75,7 +75,7 @@ async function ensureSkillAuth(options: { optional?: boolean } = {}): Promise<{ 
       data: { code },
     });
     if (authRes?.access_token) {
-      setTokens(authRes.access_token, authRes.refresh_token);
+      setTokens(authRes.access_token, authRes.refresh_token, authRes?.user?.id);
       return { ok: true, authenticated: true };
     }
   } catch {}
