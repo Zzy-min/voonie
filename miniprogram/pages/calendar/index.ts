@@ -47,6 +47,7 @@ Page({
     navRightPadding: 96,
     year: 2026,
     month: 9,
+    monthOptions: ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
     selectedDate: 5,
     todayKey: "",
     calendarDays: [] as CalendarDay[],
@@ -457,6 +458,20 @@ Page({
         this.switchMonth(this.data.year, res.tapIndex + 1);
       },
     });
+  },
+
+  onYearPickerChange(e: WechatMiniprogram.CustomEvent) {
+    const nextYear = Number(String(e?.detail?.value || "").slice(0, 4));
+    if (Number.isInteger(nextYear) && nextYear >= 1900 && nextYear <= 2100) {
+      this.switchMonth(nextYear, this.data.month);
+    }
+  },
+
+  onMonthPickerChange(e: WechatMiniprogram.CustomEvent) {
+    const idx = Number(e?.detail?.value);
+    if (Number.isInteger(idx) && idx >= 0 && idx < 12) {
+      this.switchMonth(this.data.year, idx + 1);
+    }
   },
 
   onOpenDiary(e: WechatMiniprogram.BaseEvent) {

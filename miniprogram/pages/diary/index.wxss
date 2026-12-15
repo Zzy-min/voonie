@@ -39,9 +39,9 @@
 .companion-note-copy { margin-top: 8rpx; color: #3E3026; font-size: 27rpx; line-height: 1.65; }
 
 .diary-floating-bar { position: fixed; left: 32rpx; right: 32rpx; bottom: calc(20rpx + env(safe-area-inset-bottom)); height: 92rpx; padding: 0 12rpx; border: 1rpx solid #EEE3D5; border-radius: 24rpx; box-sizing: border-box; background: #FFFDF8; box-shadow: 0 8rpx 40rpx rgba(84,60,35,.08); display: flex; align-items: center; justify-content: space-around; z-index: 99; }
-.tool-btn { min-width: 0; padding: 14rpx 12rpx; display: flex; align-items: center; justify-content: center; gap: 8rpx; color: #3E3026; }
+.tool-btn { flex: 1; height: 100%; min-width: 0; padding: 0; display: flex; align-items: center; justify-content: center; gap: 8rpx; color: #3E3026; }
 .tool-btn:active { transform: scale(.98); }
-.share-tool-btn { margin: 0; width: auto; min-width: 0; background: transparent; border: none; border-radius: 0; line-height: normal; font-size: inherit; font-weight: normal; }
+.share-tool-btn { flex: 1; height: 100%; margin: 0 !important; padding: 0 !important; width: auto !important; min-width: 0 !important; background: transparent; border: none; border-radius: 0; line-height: normal; font-size: inherit; font-weight: normal; }
 .share-tool-btn::after { border: none; }
 .tool-arrow { color: #7C6A5C; font-size: 34rpx; line-height: 1; }
 .tool-icon-svg { width: 30rpx; height: 30rpx; }

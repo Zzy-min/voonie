@@ -94,14 +94,18 @@
           </view>
 
           <view class="filter-pills-row">
-            <view class="filter-pill" bindtap="onPickYear">
-              <text>{{year}}年</text>
-              <text class="down-arrow">▾</text>
-            </view>
-            <view class="filter-pill" bindtap="onPickMonth">
-              <text>{{month}}月</text>
-              <text class="down-arrow">▾</text>
-            </view>
+            <picker mode="date" fields="year" value="{{year + ''}}" start="2020" end="2035" bindchange="onYearPickerChange">
+              <view class="filter-pill">
+                <text>{{year}}年</text>
+                <text class="down-arrow">▾</text>
+              </view>
+            </picker>
+            <picker mode="selector" range="{{monthOptions}}" value="{{month - 1}}" bindchange="onMonthPickerChange">
+              <view class="filter-pill">
+                <text>{{month}}月</text>
+                <text class="down-arrow">▾</text>
+              </view>
+            </picker>
           </view>
         </view>
       </block>

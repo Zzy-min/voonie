@@ -973,4 +973,16 @@ test("ux-3 fixes: direct native share button, full-bleed pet quick-prompts, fast
   await pageInstance.onPrimaryRecordTap();
   assert.equal(canGenCalls, 0);
   assert.equal(startedCount, 1);
+
+  // 4. Diary floating bar balances 3 equal columns without WeChat UA 184px button width
+  const diaryWxss = fs.readFileSync(path.join(root, "pages/diary/index.wxss"), "utf8");
+  assert.match(diaryWxss, /\.tool-btn\s*\{[^}]*flex:\s*1/);
+  assert.match(diaryWxss, /\.share-tool-btn\s*\{[^}]*width:\s*auto\s*!important/);
+
+  // 5. Diary-home and calendar use native <picker> for month/year instead of 12-item showActionSheet
+  for (const relWxml of ["pages/diary-home/index.wxml", "pages/calendar/index.wxml"]) {
+    const wxml = fs.readFileSync(path.join(root, relWxml), "utf8");
+    assert.match(wxml, /<picker[^>]*mode="selector"[^>]*range="\{\{monthOptions\}\}"[^>]*bindchange="onMonthPickerChange"/);
+    assert.match(wxml, /<picker[^>]*mode="date"[^>]*fields="year"[^>]*bindchange="onYearPickerChange"/);
+  }
 });
