@@ -986,3 +986,106 @@ test("ux-3 fixes: direct native share button, full-bleed pet quick-prompts, fast
     assert.match(wxml, /<picker[^>]*mode="date"[^>]*fields="year"[^>]*bindchange="onYearPickerChange"/);
   }
 });
+
+test("ux-5 fixes: auto-cancel short/unrecognizable voice recording and pet chat bottom clearance", async () => {
+  const petWxss = fs.readFileSync(path.join(root, "pages/pet/index.wxss"), "utf8");
+  assert.match(petWxss, /\.chat-bottom-space\s*\{\s*height:\s*224rpx/);
+
+  const recordSource = fs.readFileSync(path.join(root, "pages/record/index.ts"), "utf8");
+  const recordJs = ts.transpileModule(recordSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+
+  let pageConfig = null;
+  let stopCount = 0;
+  let unlinkedPaths = [];
+  let removedKeys = [];
+  let drafts = new Map();
+  let uploadBehavior = { type: "empty" };
+
+  const recordRequire = (specifier) => {
+    if (specifier === "../../utils/agent-handoff") return handoff;
+    if (specifier === "../../utils/api") {
+      return {
+        diaryDraftKey: () => "voonie_diary_draft:user-a",
+        ensureIdempotencyKey: () => "k-1",
+        getSessionScope: () => "user-a",
+        uploadVoiceFile: async () => {
+          if (uploadBehavior.type === "empty") return { entry_id: "e-1", transcript: "   " };
+          const err = new Error("no_speech");
+          err.status = 422;
+          throw err;
+        },
+        polishTranscript: () => {}, confirmVoiceEntry: () => {},
+        createTextEntry: () => {}, saveQuickNoteDiary: () => {}, createComicJob: () => {},
+        uploadDiaryReference: () => {}, localTimezone: () => "Asia/Shanghai", nowIsoDate: () => "2026-12-15T12:00:00+08:00",
+        getCurrentUser: () => {}, getActiveCharacterId: () => "official:xia", findJobByKey: () => {},
+        invalidateDiaryCache: () => {}, registerLocalRecording: () => {},
+      };
+    }
+    if (specifier === "../../utils/draftStorage") {
+      return {
+        readDiaryDraft: (k) => drafts.get(k) || {},
+        writeDiaryDraft: (k, v) => { drafts.set(k, v); return true; },
+        removeDiaryDraft: (k) => { removedKeys.push(k); drafts.delete(k); },
+        writeTextDraft: () => true,
+      };
+    }
+    if (specifier === "../../utils/recorder") {
+      return { recorderInstance: { setCallbacks() {}, stop() { stopCount++; }, pause() {}, getDuration: () => 1 } };
+    }
+    if (specifier === "../../utils/nav") return { getNavInfo: () => ({ statusBarHeight: 20, navBarHeight: 44, navRightPadding: 96 }) };
+    if (specifier === "../../utils/privacy") return { ensurePrivacyAuthorized: async () => true };
+    if (specifier === "../../utils/transcriptLayout") return { paragraphizeTranscript: (s) => s };
+    if (specifier === "../../utils/asyncPool") return { createPool: () => async (fn) => fn() };
+    if (specifier === "../../utils/referenceDraft") return { normalizeReferences: () => [], paragraphAnchor: () => "" };
+    if (specifier === "../../utils/homeShare") return { enableHomeShareMenu: () => {}, homeShareHandlers: {} };
+    if (specifier === "../../utils/subscribe") return { isDiaryReadyNotifyEnabled: () => true, requestDiaryReadySubscribe: async () => ({}), resolveMiniProgramState: () => "trial" };
+    throw new Error(`Unexpected require: ${specifier}`);
+  };
+  vm.runInNewContext(recordJs, {
+    module: { exports: {} },
+    exports: {},
+    require: recordRequire,
+    wx: {
+      getStorageSync: () => "",
+      setStorageSync: () => {},
+      removeStorageSync: () => {},
+      showToast: () => {},
+      showModal: () => { throw new Error("must not show retry modal"); },
+      getFileSystemManager: () => ({ unlinkSync: (p) => unlinkedPaths.push(p) }),
+    },
+    getApp: () => ({ globalData: { agentHandoffState: null } }),
+    Page: (cfg) => { pageConfig = cfg; },
+    console, Date, Math, Set, Map, Array, Object, String, Number, Boolean, RegExp, Error, Promise, JSON,
+    setTimeout, clearTimeout, encodeURIComponent, decodeURIComponent,
+  });
+
+  const pageInstance = {
+    ...pageConfig,
+    pageActive: true,
+    data: { ...pageConfig.data, isRecording: true },
+    setData(patch) { Object.assign(this.data, patch); },
+    flushTextDraft() { return true; },
+  };
+
+  // 1. Short recording (<2s) sets discardNextStop and stops recorder
+  pageInstance.onFinishRecord();
+  assert.equal(pageInstance.discardNextStop, true);
+  assert.equal(stopCount, 1);
+
+  // 2. Empty transcript auto-discards audio and removes empty draft
+  pageInstance.data.isRecording = false;
+  uploadBehavior = { type: "empty" };
+  await pageInstance.handleRecordFinished("wxfile://short1.aac", "loc-1");
+  assert.equal(pageInstance.data.uploadFailed, false);
+  assert.equal(pageInstance.data.tempAudioPath, "");
+  assert.ok(unlinkedPaths.includes("wxfile://short1.aac"));
+  assert.ok(removedKeys.includes("voonie_diary_draft:user-a"));
+
+  // 3. 422 no_speech auto-discards audio without showing retry modal
+  uploadBehavior = { type: "error422" };
+  await pageInstance.handleRecordFinished("wxfile://short2.aac", "loc-2");
+  assert.equal(pageInstance.data.uploadFailed, false);
+  assert.ok(unlinkedPaths.includes("wxfile://short2.aac"));
+});

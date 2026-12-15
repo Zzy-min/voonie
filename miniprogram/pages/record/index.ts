@@ -461,6 +461,14 @@ Page({
         const localId = this.data.draftLocalId || ensureIdempotencyKey();
         const deferUpload = this.deferUpload;
         this.deferUpload = false;
+        if (!deferUpload && typeof res?.duration === "number" && res.duration > 0 && res.duration < 1500) {
+          try { wx.getFileSystemManager().unlinkSync(res.tempFilePath); } catch {}
+          if (this.pageActive) {
+            this.setData({ isRecording: false, isPaused: false, isStarting: false, tempAudioPath: "", draftLocalId: "", durationText: "00:00", uploadFailed: false });
+          }
+          wx.showToast({ title: "录音时长过短，已自动取消", icon: "none" });
+          return;
+        }
         this.persistAudioDraft(res.tempFilePath, localId, res.duration).then((savedPath) => {
           if (!this.pageActive) return;
           this.setData({
@@ -983,13 +991,49 @@ Page({
   onFinishRecord() {
     if (!this.data.isRecording || this.data.isUploading) return;
     if (recorderInstance.getDuration() < 2) {
+      this.discardNextStop = true;
+      recorderInstance.stop();
       wx.showToast({
-        title: "说得太短啦，再多和 Voonie 聊聊吧🐾",
+        title: "录音时长过短，已自动取消",
         icon: "none",
       });
       return;
     }
     recorderInstance.stop();
+  },
+
+  discardAudioRecording(ownerKey: string, filePath: string, localId: string, reasonToast: string) {
+    if (filePath) {
+      try { wx.getFileSystemManager().unlinkSync(filePath); } catch {}
+    }
+    const draft = readDiaryDraft(ownerKey);
+    if (draft && (draft.localId === localId || (filePath && draft.audioPath === filePath))) {
+      const hasText = Boolean(String(draft.text || "").trim());
+      const hasRefs = Array.isArray(draft.references) && draft.references.length > 0;
+      if (!hasText && !hasRefs) {
+        removeDiaryDraft(ownerKey);
+      } else {
+        writeDiaryDraft(ownerKey, Object.assign({}, draft, {
+          audioPath: "",
+          localId: "",
+          status: "text-draft",
+          updatedAt: Date.now(),
+        }));
+      }
+    }
+    if (this.pageActive && ownerKey === diaryDraftKey()) {
+      this.setData({
+        isRecording: false,
+        isPaused: false,
+        isStarting: false,
+        isUploading: false,
+        uploadFailed: false,
+        tempAudioPath: "",
+        draftLocalId: "",
+        durationText: "00:00",
+      });
+    }
+    wx.showToast({ title: reasonToast, icon: "none" });
   },
 
   async handleRecordFinished(filePath: string, localId: string) {
@@ -1018,7 +1062,11 @@ Page({
       // 1. 上传音频并转写（POST /entries/voice）
       const transcribeRes = await uploadVoiceFile(filePath, localId, uploadMetadata);
       const entryId = transcribeRes.entry_id;
-      const transcript = transcribeRes.transcript || "";
+      const transcript = String(transcribeRes.transcript || "").trim();
+      if (!transcript) {
+        this.discardAudioRecording(ownerKey, filePath, localId, "未识别到有效文字，已自动取消");
+        return;
+      }
       const displayText = paragraphizeTranscript(transcript);
 
       const completedDraft = readDiaryDraft(ownerKey);
@@ -1055,6 +1103,15 @@ Page({
       wx.showToast({ title: "已分段显示，可以继续编辑", icon: "none" });
     } catch (err: any) {
       if (!this.pageActive || ownerKey !== diaryDraftKey()) return;
+      const errText = `${err?.code || ""} ${err?.message || ""}`;
+      const isUnrecognizableOrTooShort =
+        err?.status === 400 ||
+        err?.status === 422 ||
+        /empty|no_speech|unintelligible|too_short|short|duration|transcript|未识别|无法识别|太短|时长过短/i.test(errText);
+      if (isUnrecognizableOrTooShort) {
+        this.discardAudioRecording(ownerKey, filePath, localId, "未识别到有效文字，已自动取消");
+        return;
+      }
       this.setData({ isUploading: false, uploadFailed: true });
       const draft = readDiaryDraft(ownerKey);
       if (draft.localId !== localId) return;
