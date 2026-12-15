@@ -44,14 +44,7 @@
           <text class="stat-text">记录天数</text>
         </view>
       </view>
-    </view>
-
-    <!-- 快捷功能入口三张手帐图样卡片（对齐案例第8屏：我的日记 / 我的绘本 / 时光碎片） -->
-    <view class="shortcut-cards-row">
-      <view class="shortcut-card" bindtap="onNavDiaries">
-      <image class="shortcut-thumb-img" src="/assets/icons/tab-diary.svg" mode="aspectFit" />
-        <text class="shortcut-title">我的日记</text>
-      </view>
+    </view>
 
       <view class="shortcut-card" bindtap="onNavComics">
       <image class="shortcut-thumb-img" src="/assets/icons/icon-bookshelf.svg" mode="aspectFit" />
