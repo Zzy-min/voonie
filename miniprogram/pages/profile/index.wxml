@@ -44,18 +44,8 @@
           <text class="stat-text">记录天数</text>
         </view>
       </view>
-    </view>
-
-      <view class="shortcut-card" bindtap="onNavComics">
-      <image class="shortcut-thumb-img" src="/assets/icons/icon-bookshelf.svg" mode="aspectFit" />
-        <text class="shortcut-title">我的绘本</text>
-      </view>
-
-      <view class="shortcut-card" bindtap="onNavCalendar">
-      <image class="shortcut-thumb-img" src="/assets/icons/tab-bookshelf.svg" mode="aspectFit" />
-        <text class="shortcut-title">时光碎片</text>
-      </view>
     </view>
+
 
     <!-- 我的角色集横向预览条 -->
     <view class="character-strip-section">
