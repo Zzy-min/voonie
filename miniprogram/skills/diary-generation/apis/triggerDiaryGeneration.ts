@@ -115,17 +115,19 @@ function sessionChangedResponse() {
 
   // P0-2: 后端 TextEntryCreate.entry_date 要求带 UTC 时区偏移的完整 ISO 时间
   const entryDateIso = args.date ? `${args.date}T12:00:00+08:00` : new Date().toISOString();
+  const entryTimezone = "Asia/Shanghai";
   const entryKey = makeKey("skill_entry");
   let entry: any;
   try {
     entry = await skillRequest("/api/v1/entries/text", {
       method: "POST",
       header: { "Idempotency-Key": entryKey },
+      expectedScope: requestScope,
       data: {
         local_id: entryKey,
         text: rawText,
         entry_date: entryDateIso,
-        timezone: "Asia/Shanghai",
+        timezone: entryTimezone,
       },
     });
     if (getSessionUserScope() !== requestScope) return sessionChangedResponse();
@@ -136,6 +138,8 @@ function sessionChangedResponse() {
       date: args.date || "",
       imagePath: args.imagePath || "",
       localId: entryKey,
+      entryDate: entryDateIso,
+      timezone: entryTimezone,
       expectedScope: requestScope,
     });
     const links = buildRecoveryLinks(draftId);
@@ -163,6 +167,7 @@ function sessionChangedResponse() {
         String(args.imagePath).trim(),
         "image_file",
         { reference_type: "combined", include_in_content: "true", paragraph_anchor: "" },
+        requestScope,
       );
       if (getSessionUserScope() !== requestScope) return sessionChangedResponse();
       if (!refRes || !refRes.id) {
@@ -177,6 +182,8 @@ function sessionChangedResponse() {
         imagePath: args.imagePath || "",
         entryId,
         localId: entryKey,
+        entryDate: entryDateIso,
+        timezone: entryTimezone,
         expectedScope: requestScope,
       });
       const links = buildRecoveryLinks(draftId, entryId);
@@ -236,6 +243,7 @@ function sessionChangedResponse() {
     job = await skillRequest(`/api/v1/entries/${encodeURIComponent(entryId)}/comic-jobs`, {
       method: "POST",
       header: { "Idempotency-Key": jobKey },
+      expectedScope: requestScope,
       data: jobPayload,
     });
     if (getSessionUserScope() !== requestScope) return sessionChangedResponse();
@@ -247,6 +255,8 @@ function sessionChangedResponse() {
       imagePath: args.imagePath || "",
       entryId,
       localId: entryKey,
+      entryDate: entryDateIso,
+      timezone: entryTimezone,
       comicIdempotencyKey: jobKey,
       comicRequestSnapshot,
       stylePreset: chosenStyle,
@@ -284,6 +294,7 @@ function sessionChangedResponse() {
       if (subRes[DIARY_READY_SUBSCRIBE_TMPL_ID] === "accept") {
         const subApiRes = await skillRequest(`/api/v1/jobs/${encodeURIComponent(jobId)}/subscribe`, {
           method: "POST",
+          expectedScope: requestScope,
           data: {
             template_id: DIARY_READY_SUBSCRIBE_TMPL_ID,
             miniprogram_state: miniprogramState,

@@ -709,7 +709,7 @@ test("audit-4 fixes: async account-switch isolation, modal cancel preserves draf
     data: { ...pageConfig.data, draftText: "原稿内容", references: [] },
     setData(patch) { Object.assign(this.data, patch); },
     onDraftTextInput(e) { this.data.draftText = e.detail.value; },
-    flushTextDraft() {},
+    flushTextDraft() { return true; },
     persistReference: async (p) => p,
     saveReferences(next) { this.data.references = next; },
   };
@@ -732,4 +732,172 @@ test("audit-4 fixes: async account-switch isolation, modal cancel preserves draf
   const restoredDraft = draftWrites.get("voonie_diary_draft:user-a");
   assert.equal(restoredDraft.entryId, "entry-77");
   assert.equal(restoredDraft.comicIdempotencyKey, capturedJobKey);
+});
+
+test("audit-5 fixes: 401 refresh session pinning, storage-fail preserves recovery draft, undated entryDate+timezone reuse", async () => {
+  // 1. P0: 401 during mid-flight account switch must NOT refresh with Account B or replay Account A's payload
+  for (const switchDuring of ["entries_401", "refresh_inflight"]) {
+    const sentRequests = [];
+    const storage = new Map([
+      ["voonie_access_token", "tok-a"],
+      ["voonie_refresh_token", "ref-a"],
+      ["voling_session_user", "user-a"],
+    ]);
+    const wxMock = {
+      getDeviceInfo: () => ({ platform: "ios" }),
+      getAccountInfoSync: () => ({ miniProgram: { envVersion: "trial" } }),
+      getStorageSync: (k) => storage.get(k) ?? "",
+      setStorageSync: (k, v) => storage.set(k, v),
+      removeStorageSync: (k) => storage.delete(k),
+      request: (opts) => {
+        sentRequests.push({ url: opts.url, auth: opts.header?.Authorization, data: opts.data });
+        if (opts.url.endsWith("/api/v1/entries/text")) {
+          if (switchDuring === "entries_401") {
+            storage.set("voonie_access_token", "tok-b");
+            storage.set("voonie_refresh_token", "ref-b");
+            storage.set("voling_session_user", "user-b");
+          }
+          opts.success({ statusCode: 401, data: { detail: "expired" } });
+          return;
+        }
+        if (opts.url.endsWith("/api/v1/auth/refresh")) {
+          if (switchDuring === "refresh_inflight") {
+            storage.set("voonie_access_token", "tok-b");
+            storage.set("voonie_refresh_token", "ref-b");
+            storage.set("voling_session_user", "user-b");
+          }
+          opts.success({ statusCode: 200, data: { access_token: "tok-a-new", refresh_token: "ref-a-new" } });
+          return;
+        }
+        opts.success({ statusCode: 404, data: { detail: "unmocked" } });
+      },
+    };
+    const trigger = loadSkillApi(path.join(root, "skills/diary-generation"), "apis/triggerDiaryGeneration.ts", wxMock);
+    const res = await trigger({ text: "secret-A-401", confirmed: true });
+    assert.equal(res.structuredContent.status, "session_changed");
+    assert.equal(sentRequests.filter((r) => r.url.endsWith("/api/v1/entries/text")).length, 1);
+    if (switchDuring === "entries_401") {
+      assert.equal(sentRequests.filter((r) => r.url.endsWith("/api/v1/auth/refresh")).length, 0);
+    } else {
+      // Account B's tokens must never be overwritten by Account A's stale refresh
+      assert.equal(storage.get("voonie_access_token"), "tok-b");
+      assert.equal(storage.get("voling_session_user"), "user-b");
+    }
+    assert.equal(storage.get("voling_agent_recovery_drafts:user-a"), undefined);
+    assert.equal(storage.get("voling_agent_recovery_drafts:user-b"), undefined);
+  }
+
+  // 2. P1: Undated /entries/text timeout preserves exact entryDate+timezone, and storage-fail keeps recovery draft intact
+  let capturedSentEntry = null;
+  const timeoutEnv = createWxEnv({
+    sessionUser: "user-a",
+    requests: [
+      {
+        match: (o) => o.url.endsWith("/api/v1/entries/text"),
+        reply: (o) => {
+          capturedSentEntry = o.data;
+          return { statusCode: 504, data: { detail: "gateway timeout" } };
+        },
+      },
+    ],
+  });
+  const triggerTimeout = loadSkillApi(path.join(root, "skills/diary-generation"), "apis/triggerDiaryGeneration.ts", timeoutEnv.wx);
+  const timeoutRes = await triggerTimeout({ text: "今晚的风很舒服", confirmed: true });
+  assert.equal(timeoutRes.structuredContent.status, "navigation_pending");
+  const parsedTimeout = handoff.parseHandoff({ path: "/pages/record/index", query: timeoutRes.handoff.query });
+  assert.ok(parsedTimeout && parsedTimeout.draftId);
+
+  const recordSource = fs.readFileSync(path.join(root, "pages/record/index.ts"), "utf8");
+  const recordJs = ts.transpileModule(recordSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+
+  let allowWrite = false;
+  const pageStorage = timeoutEnv.storage;
+  const draftWrites = new Map();
+  let pageConfig = null;
+  const wxPageMock = {
+    getStorageSync: (k) => pageStorage.get(k) ?? "",
+    setStorageSync: (k, v) => pageStorage.set(k, v),
+    removeStorageSync: (k) => pageStorage.delete(k),
+    showToast: () => {},
+    showModal: ({ success }) => success({ confirm: true }),
+  };
+  const recordRequire = (specifier) => {
+    if (specifier === "../../utils/agent-handoff") return handoff;
+    if (specifier === "../../utils/api") {
+      return {
+        diaryDraftKey: () => "voonie_diary_draft:user-a",
+        ensureIdempotencyKey: () => "k-1",
+        getSessionScope: () => "user-a",
+        uploadVoiceFile: () => {}, polishTranscript: () => {}, confirmVoiceEntry: () => {},
+        createTextEntry: () => {}, saveQuickNoteDiary: () => {}, createComicJob: () => {},
+        uploadDiaryReference: () => {}, localTimezone: () => "UTC", nowIsoDate: () => "1999-01-01T00:00:00Z",
+        getCurrentUser: () => {}, getActiveCharacterId: () => "official:xia", findJobByKey: () => {},
+        invalidateDiaryCache: () => {}, registerLocalRecording: () => {},
+      };
+    }
+    if (specifier === "../../utils/draftStorage") {
+      return {
+        readDiaryDraft: (k) => draftWrites.get(k) || {},
+        writeDiaryDraft: (k, v) => {
+          if (!allowWrite) return false;
+          draftWrites.set(k, v);
+          return true;
+        },
+        removeDiaryDraft: (k) => draftWrites.delete(k),
+        writeTextDraft: (k, v) => {
+          if (!allowWrite) return false;
+          draftWrites.set(k, v);
+          return true;
+        },
+      };
+    }
+    if (specifier === "../../utils/recorder") return { recorderInstance: { setCallbacks() {}, stop() {}, pause() {} } };
+    if (specifier === "../../utils/nav") return { getNavInfo: () => ({ statusBarHeight: 20, navBarHeight: 44, navRightPadding: 96 }) };
+    if (specifier === "../../utils/privacy") return { ensurePrivacyAuthorized: async () => true };
+    if (specifier === "../../utils/transcriptLayout") return { paragraphizeTranscript: (s) => [s] };
+    if (specifier === "../../utils/asyncPool") return { createPool: () => async (fn) => fn() };
+    if (specifier === "../../utils/referenceDraft") return { normalizeReferences: () => [], paragraphAnchor: () => "" };
+    if (specifier === "../../utils/homeShare") return { enableHomeShareMenu: () => {}, homeShareHandlers: {} };
+    if (specifier === "../../utils/subscribe") return { isDiaryReadyNotifyEnabled: () => true, requestDiaryReadySubscribe: async () => ({}), resolveMiniProgramState: () => "trial" };
+    throw new Error(`Unexpected require: ${specifier}`);
+  };
+  vm.runInNewContext(recordJs, {
+    module: { exports: {} },
+    exports: {},
+    require: recordRequire,
+    wx: wxPageMock,
+    getApp: () => ({ globalData: { agentHandoffState: null } }),
+    Page: (cfg) => { pageConfig = cfg; },
+    console, Date, Math, Set, Map, Array, Object, String, Number, Boolean, RegExp, Error, Promise, JSON,
+    setTimeout, clearTimeout, encodeURIComponent, decodeURIComponent,
+  });
+
+  const pageInstance = {
+    ...pageConfig,
+    data: { ...pageConfig.data, draftText: "", references: [] },
+    setData(patch) { Object.assign(this.data, patch); },
+    persistReference: async (p) => p,
+    saveReferences(next) { this.data.references = next; },
+  };
+
+  // First attempt: storage write fails -> draftStorageFailed = true & recovery draft is NOT deleted
+  allowWrite = false;
+  pageInstance.agentDraftQuery = parsedTimeout;
+  pageInstance.consumeAgentHandoff();
+  assert.equal(pageInstance.data.draftStorageFailed, true);
+  assert.ok(pageStorage.get("voling_agent_recovery_drafts:user-a")[parsedTimeout.draftId]);
+
+  // Second attempt: storage succeeds -> recovery draft deleted & exact entryDate+timezone reused
+  allowWrite = true;
+  pageInstance.agentDraftQuery = parsedTimeout;
+  pageInstance.consumeAgentHandoff();
+  assert.equal(pageInstance.data.draftStorageFailed, false);
+  assert.equal(pageInstance.data.draftText, "今晚的风很舒服");
+  assert.equal(pageStorage.get("voling_agent_recovery_drafts:user-a"), undefined);
+  const meta = pageInstance.getEntryMetadata();
+  assert.equal(meta.entryDate, capturedSentEntry.entry_date);
+  assert.equal(meta.timezone, capturedSentEntry.timezone);
+  assert.equal(draftWrites.get("voonie_diary_draft:user-a").localId, capturedSentEntry.local_id);
 });

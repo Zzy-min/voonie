@@ -204,6 +204,8 @@ function saveRecoveryDraft(draft: {
   imagePath?: string;
   entryId?: string;
   localId?: string;
+  entryDate?: string;
+  timezone?: string;
   comicIdempotencyKey?: string;
   comicRequestSnapshot?: string;
   stylePreset?: string;
@@ -249,6 +251,8 @@ function saveRecoveryDraft(draft: {
       imagePath: draft.imagePath || "",
       entryId: draft.entryId || "",
       localId: draft.localId || "",
+      entryDate: draft.entryDate || "",
+      timezone: draft.timezone || "",
       comicIdempotencyKey: draft.comicIdempotencyKey || "",
       comicRequestSnapshot: draft.comicRequestSnapshot || "",
       stylePreset: draft.stylePreset || "",
@@ -347,29 +351,85 @@ function rawRequest<T = any>(
   });
 }
 
-async function tryRefreshToken(): Promise<boolean> {
+function makeSessionChangedError(): any {
+  const err: any = new Error("session_changed");
+  err.code = "session_changed";
+  err.statusCode = 0;
+  return err;
+}
+
+async function tryRefreshToken(
+  expectedScope: string,
+  expectedAccessToken: string,
+  expectedRefreshToken: string,
+): Promise<{ ok: boolean; accessToken?: string }> {
+  const matchesExpectedSession = () => {
+    if (expectedScope) return Boolean(getAccessToken()) && getSessionUserScope() === expectedScope;
+    if (expectedAccessToken) return getAccessToken() === expectedAccessToken;
+    return false;
+  };
+  if (!matchesExpectedSession()) return { ok: false };
   const refreshToken = getRefreshToken();
-  if (!refreshToken) return false;
+  if (!refreshToken || (expectedRefreshToken && refreshToken !== expectedRefreshToken)) {
+    return { ok: false };
+  }
   try {
-    const res = await rawRequest<{ access_token?: string; refresh_token?: string }>("/api/v1/auth/refresh", {
+    const res = await rawRequest<{ access_token?: string; refresh_token?: string; user?: { id?: string } }>("/api/v1/auth/refresh", {
       method: "POST",
       data: { refresh_token: refreshToken },
     });
+    if (!matchesExpectedSession()) return { ok: false };
+    if (expectedRefreshToken && getRefreshToken() !== expectedRefreshToken) return { ok: false };
     if (res.statusCode >= 200 && res.statusCode < 300 && res.data?.access_token) {
-      setTokens(res.data.access_token, res.data.refresh_token || refreshToken);
-      return true;
+      const newSub = (res.data?.user?.id && String(res.data.user.id).trim()) || decodeJwtSub(res.data.access_token);
+      if (expectedScope && newSub && newSub !== expectedScope) {
+        return { ok: false };
+      }
+      setTokens(res.data.access_token, res.data.refresh_token || refreshToken, newSub || expectedScope || undefined);
+      return { ok: true, accessToken: res.data.access_token };
     }
   } catch {}
-  return false;
+  return { ok: false };
 }
 
 async function skillRequest<T = any>(
   path: string,
-  options: { method?: "GET" | "POST" | "PUT" | "DELETE"; data?: any; header?: Record<string, string>; timeout?: number } = {},
+  options: { method?: "GET" | "POST" | "PUT" | "DELETE"; data?: any; header?: Record<string, string>; timeout?: number; expectedScope?: string } = {},
 ): Promise<T> {
+  const pinnedScope = options.expectedScope || getSessionUserScope();
+  const pinnedToken = getAccessToken();
+  const pinnedRefresh = getRefreshToken();
+  const isAuthenticatedCall = Boolean(pinnedScope || pinnedToken);
+  if (options.expectedScope && getSessionUserScope() !== options.expectedScope) {
+    throw makeSessionChangedError();
+  }
+  const verifySessionMatches = (expectedToken: string) => {
+    if (!isAuthenticatedCall) return true;
+    if (pinnedScope) return Boolean(getAccessToken()) && getSessionUserScope() === pinnedScope;
+    return getAccessToken() === expectedToken;
+  };
+
+  let activeToken = pinnedToken;
   let res = await rawRequest<T>(path, options);
-  if (res.statusCode === 401 && await tryRefreshToken()) {
-    res = await rawRequest<T>(path, options);
+  if (!verifySessionMatches(activeToken)) {
+    throw makeSessionChangedError();
+  }
+  if (res.statusCode === 401 && isAuthenticatedCall) {
+    const refreshed = await tryRefreshToken(pinnedScope, pinnedToken, pinnedRefresh);
+    if (!refreshed.ok) {
+      if (!verifySessionMatches(activeToken)) {
+        throw makeSessionChangedError();
+      }
+    } else {
+      activeToken = refreshed.accessToken || getAccessToken();
+      if (!verifySessionMatches(activeToken)) {
+        throw makeSessionChangedError();
+      }
+      res = await rawRequest<T>(path, options);
+      if (!verifySessionMatches(activeToken)) {
+        throw makeSessionChangedError();
+      }
+    }
   }
   if (res.statusCode >= 200 && res.statusCode < 300) {
     return res.data;
@@ -385,7 +445,17 @@ function skillUploadFile(
   filePath: string,
   name = "file",
   formData: Record<string, string> = {},
+  expectedScope = "",
 ): Promise<any> {
+  const pinnedScope = expectedScope || getSessionUserScope();
+  const pinnedToken = getAccessToken();
+  if (expectedScope && getSessionUserScope() !== expectedScope) {
+    return Promise.reject(makeSessionChangedError());
+  }
+  const verifyUploadSession = () => {
+    if (pinnedScope) return Boolean(getAccessToken()) && getSessionUserScope() === pinnedScope;
+    return !pinnedToken || getAccessToken() === pinnedToken;
+  };
   const w = getWx();
   if (!w || typeof w.uploadFile !== "function") {
     return Promise.reject(new Error("wx.uploadFile unavailable"));
@@ -402,6 +472,10 @@ function skillUploadFile(
       formData,
       header,
       success: (res: any) => {
+        if (!verifyUploadSession()) {
+          reject(makeSessionChangedError());
+          return;
+        }
         if (res.statusCode >= 200 && res.statusCode < 300) {
           try {
             resolve(typeof res.data === "string" ? JSON.parse(res.data) : res.data);
@@ -412,7 +486,13 @@ function skillUploadFile(
           reject(new Error(`UPLOAD_HTTP_${res.statusCode}`));
         }
       },
-      fail: (err: any) => reject(new Error(err?.errMsg || "upload_failed")),
+      fail: (err: any) => {
+        if (!verifyUploadSession()) {
+          reject(makeSessionChangedError());
+          return;
+        }
+        reject(new Error(err?.errMsg || "upload_failed"));
+      },
     });
   });
 }

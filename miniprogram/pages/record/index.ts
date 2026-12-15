@@ -43,6 +43,18 @@ const LEGACY_RECOVERY_DRAFT_KEY = "voling_pending_agent_recovery_draft";
 const RECOVERY_DRAFT_TTL_MS = 15 * 60 * 1000;
 const SAFE_ENTRY_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const ALLOWED_ASPECT_RATIOS = ["4:3", "1:1", "3:4"] as const;
+const ISO_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+function isValidIsoTimestamp(value: unknown): value is string {
+  return typeof value === "string" && ISO_TIMESTAMP_RE.test(value) && !Number.isNaN(Date.parse(value));
+}
+
+function isValidIanaTimezone(value: unknown): value is string {
+  if (typeof value !== "string" || !value || value.length >= 128) return false;
+  if (value === "UTC") return true;
+  const segments = value.split("/");
+  return segments.length >= 2 && segments.every((seg) => seg !== "." && seg !== ".." && /^[A-Za-z0-9._+-]+$/.test(seg));
+}
 
 type ScopedRecoveryDraft = {
   scope: string;
@@ -51,6 +63,8 @@ type ScopedRecoveryDraft = {
   imagePath?: string;
   entryId?: string;
   localId?: string;
+  entryDate?: string;
+  timezone?: string;
   comicIdempotencyKey?: string;
   comicRequestSnapshot?: string;
   stylePreset?: "chibi_manga" | "warm_watercolor" | "anime_cel" | "retro_comic";
@@ -86,6 +100,8 @@ function peekScopedRecoveryDraft(draftId: string): ScopedRecoveryDraft | null {
     if (!validated) return null;
     const entryId = typeof record.entryId === "string" && SAFE_ENTRY_ID_RE.test(record.entryId) ? record.entryId : "";
     const localId = typeof record.localId === "string" && SAFE_ENTRY_ID_RE.test(record.localId) ? record.localId : "";
+    const entryDate = isValidIsoTimestamp(record.entryDate) ? record.entryDate : "";
+    const timezone = isValidIanaTimezone(record.timezone) ? record.timezone : "";
     const comicIdempotencyKey = typeof record.comicIdempotencyKey === "string" && SAFE_ENTRY_ID_RE.test(record.comicIdempotencyKey) ? record.comicIdempotencyKey : "";
     const uploadedReferenceId = typeof record.uploadedReferenceId === "string" && SAFE_ENTRY_ID_RE.test(record.uploadedReferenceId) ? record.uploadedReferenceId : "";
     const stylePreset = typeof record.stylePreset === "string" && record.stylePreset in STYLE_LABEL_MAP
@@ -104,6 +120,8 @@ function peekScopedRecoveryDraft(draftId: string): ScopedRecoveryDraft | null {
       imagePath: validated.imagePath,
       entryId,
       localId,
+      entryDate,
+      timezone,
       comicIdempotencyKey,
       comicRequestSnapshot,
       stylePreset,
@@ -277,16 +295,19 @@ Page({
       if (recovered?.aspectRatio) {
         this.setData({ aspectRatio: recovered.aspectRatio });
       }
+      let persisted = true;
       if (target.text !== undefined) {
         this.onDraftTextInput({detail:{value:target.text}} as WechatMiniprogram.Input);
-        this.flushTextDraft();
-        if (recovered && (recovered.entryId || recovered.localId || recovered.comicIdempotencyKey || recovered.comicRequestSnapshot || recovered.stylePreset || recovered.aspectRatio)) {
+        persisted = this.flushTextDraft();
+        if (persisted && recovered && (recovered.entryId || recovered.localId || recovered.entryDate || recovered.timezone || recovered.comicIdempotencyKey || recovered.comicRequestSnapshot || recovered.stylePreset || recovered.aspectRatio)) {
           const existingDraft = readDiaryDraft(owner);
           const trimmedText = String(target.text).trim();
-          writeDiaryDraft(owner, Object.assign({}, existingDraft, {
+          persisted = writeDiaryDraft(owner, Object.assign({}, existingDraft, {
             text: target.text,
             ...(recovered.entryId ? { entryId: recovered.entryId, entryText: trimmedText } : {}),
             ...(recovered.localId ? { localId: recovered.localId, pendingText: trimmedText } : {}),
+            ...(recovered.entryDate ? { entryDate: recovered.entryDate } : {}),
+            ...(recovered.timezone ? { timezone: recovered.timezone } : {}),
             ...(recovered.comicIdempotencyKey ? { comicIdempotencyKey: recovered.comicIdempotencyKey } : {}),
             ...(recovered.comicRequestSnapshot ? { comicRequestSnapshot: recovered.comicRequestSnapshot } : {}),
             ...(recovered.stylePreset ? { stylePreset: recovered.stylePreset } : {}),
@@ -294,6 +315,12 @@ Page({
             status: "text-draft",
             updatedAt: Date.now(),
           }));
+          if (!persisted && !this.data.draftStorageFailed) {
+            this.setData({ draftStorageFailed: true });
+            wx.showToast({ title: "草稿保存失败，请勿退出并检查存储空间", icon: "none" });
+          } else if (persisted && this.data.draftStorageFailed) {
+            this.setData({ draftStorageFailed: false });
+          }
         }
       }
       if (target.imagePath && this.data.references.length < 3 && !this.data.references.some((item: any) => item.path === target.imagePath)) {
@@ -316,7 +343,7 @@ Page({
           this.saveReferences(next);
         }).catch(() => {});
       }
-      if (rawTarget.draftId && recovered) {
+      if (persisted && rawTarget.draftId && recovered) {
         deleteScopedRecoveryDraft(rawTarget.draftId, recovered.scope);
       }
     };
@@ -558,12 +585,12 @@ Page({
   },
 
   draftTimer: null as ReturnType<typeof setTimeout> | null,
-  flushTextDraft(background = false) {
-    if (this.draftTimer === null) return;
+  flushTextDraft(background = false): boolean {
+    if (this.draftTimer === null) return true;
     clearTimeout(this.draftTimer);
     this.draftTimer = null;
     const key = this.draftOwnerKey;
-    if (key !== diaryDraftKey()) return;
+    if (key !== diaryDraftKey()) return false;
     const draft = {
       ...readDiaryDraft(key), text: this.data.draftText,
       polishProposal: null, status: "text-draft", updatedAt: Date.now(),
@@ -575,6 +602,7 @@ Page({
     } else if (saved && this.data.draftStorageFailed) {
       this.setData({ draftStorageFailed: false });
     }
+    return Boolean(saved);
   },
 
   async onPolishTranscript(duringUpload = false) {
@@ -1235,6 +1263,15 @@ Page({
     const selectedDate = this.data.targetEntryDate;
     if (typeof selectedDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(selectedDate)) {
       return { entryDate: `${selectedDate}T12:00:00+08:00`, timezone: "Asia/Shanghai" };
+    }
+    const savedDraft = readDiaryDraft(diaryDraftKey());
+    if (
+      savedDraft.localId &&
+      isValidIsoTimestamp(savedDraft.entryDate) &&
+      isValidIanaTimezone(savedDraft.timezone) &&
+      (this.data.draftText || "").trim() === String(savedDraft.pendingText || "").trim()
+    ) {
+      return { entryDate: savedDraft.entryDate, timezone: savedDraft.timezone };
     }
     return { entryDate: nowIsoDate(), timezone: localTimezone() };
   },
