@@ -42,8 +42,23 @@ const RECOVERY_DRAFTS_PREFIX = "voling_agent_recovery_drafts:";
 const LEGACY_RECOVERY_DRAFT_KEY = "voling_pending_agent_recovery_draft";
 const RECOVERY_DRAFT_TTL_MS = 15 * 60 * 1000;
 const SAFE_ENTRY_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+const ALLOWED_ASPECT_RATIOS = ["4:3", "1:1", "3:4"] as const;
 
-function consumeScopedRecoveryDraft(draftId: string): { date?: string; text?: string; imagePath?: string; entryId?: string } | null {
+type ScopedRecoveryDraft = {
+  scope: string;
+  date?: string;
+  text?: string;
+  imagePath?: string;
+  entryId?: string;
+  localId?: string;
+  comicIdempotencyKey?: string;
+  comicRequestSnapshot?: string;
+  stylePreset?: "chibi_manga" | "warm_watercolor" | "anime_cel" | "retro_comic";
+  aspectRatio?: "4:3" | "1:1" | "3:4";
+  uploadedReferenceId?: string;
+};
+
+function peekScopedRecoveryDraft(draftId: string): ScopedRecoveryDraft | null {
   try { wx.removeStorageSync(LEGACY_RECOVERY_DRAFT_KEY); } catch {}
   const scope = getSessionScope();
   if (!scope || !draftId) return null;
@@ -51,24 +66,8 @@ function consumeScopedRecoveryDraft(draftId: string): { date?: string; text?: st
   try {
     const rawMap = wx.getStorageSync(key);
     if (!rawMap || typeof rawMap !== "object" || Array.isArray(rawMap)) return null;
-    const map: Record<string, any> = { ...rawMap };
-    const record = map[draftId];
+    const record = (rawMap as Record<string, any>)[draftId];
     const now = Date.now();
-    delete map[draftId];
-    for (const [k, v] of Object.entries(map)) {
-      if (
-        !v ||
-        typeof v !== "object" ||
-        (v as any).consumed === true ||
-        (v as any).ownerScope !== scope ||
-        now - Number((v as any).updatedAt || 0) > RECOVERY_DRAFT_TTL_MS
-      ) {
-        delete map[k];
-      }
-    }
-    if (Object.keys(map).length > 0) wx.setStorageSync(key, map);
-    else wx.removeStorageSync(key);
-
     if (
       !record ||
       typeof record !== "object" ||
@@ -86,15 +85,59 @@ function consumeScopedRecoveryDraft(draftId: string): { date?: string; text?: st
     const validated = parseHandoff({ path: "/pages/record/index", query: recoveredQuery });
     if (!validated) return null;
     const entryId = typeof record.entryId === "string" && SAFE_ENTRY_ID_RE.test(record.entryId) ? record.entryId : "";
+    const localId = typeof record.localId === "string" && SAFE_ENTRY_ID_RE.test(record.localId) ? record.localId : "";
+    const comicIdempotencyKey = typeof record.comicIdempotencyKey === "string" && SAFE_ENTRY_ID_RE.test(record.comicIdempotencyKey) ? record.comicIdempotencyKey : "";
+    const uploadedReferenceId = typeof record.uploadedReferenceId === "string" && SAFE_ENTRY_ID_RE.test(record.uploadedReferenceId) ? record.uploadedReferenceId : "";
+    const stylePreset = typeof record.stylePreset === "string" && record.stylePreset in STYLE_LABEL_MAP
+      ? (record.stylePreset as "chibi_manga" | "warm_watercolor" | "anime_cel" | "retro_comic")
+      : undefined;
+    const aspectRatio = typeof record.aspectRatio === "string" && (ALLOWED_ASPECT_RATIOS as readonly string[]).includes(record.aspectRatio)
+      ? (record.aspectRatio as "4:3" | "1:1" | "3:4")
+      : undefined;
+    const comicRequestSnapshot = typeof record.comicRequestSnapshot === "string" && record.comicRequestSnapshot.length <= 4000
+      ? record.comicRequestSnapshot
+      : "";
     return {
+      scope,
       date: validated.date,
       text: validated.text,
       imagePath: validated.imagePath,
       entryId,
+      localId,
+      comicIdempotencyKey,
+      comicRequestSnapshot,
+      stylePreset,
+      aspectRatio,
+      uploadedReferenceId,
     };
   } catch {
     return null;
   }
+}
+
+function deleteScopedRecoveryDraft(draftId: string, expectedScope: string): void {
+  if (!draftId || !expectedScope || getSessionScope() !== expectedScope) return;
+  const key = `${RECOVERY_DRAFTS_PREFIX}${expectedScope}`;
+  try {
+    const rawMap = wx.getStorageSync(key);
+    if (!rawMap || typeof rawMap !== "object" || Array.isArray(rawMap)) return;
+    const map: Record<string, any> = { ...rawMap };
+    delete map[draftId];
+    const now = Date.now();
+    for (const [k, v] of Object.entries(map)) {
+      if (
+        !v ||
+        typeof v !== "object" ||
+        (v as any).consumed === true ||
+        (v as any).ownerScope !== expectedScope ||
+        now - Number((v as any).updatedAt || 0) > RECOVERY_DRAFT_TTL_MS
+      ) {
+        delete map[k];
+      }
+    }
+    if (Object.keys(map).length > 0) wx.setStorageSync(key, map);
+    else wx.removeStorageSync(key);
+  } catch {}
 }
 const STYLE_LABEL_MAP: Record<"chibi_manga" | "warm_watercolor" | "anime_cel" | "retro_comic", string> = {
   chibi_manga: "经典手绘",
@@ -213,11 +256,9 @@ Page({
     this.agentDraftQuery = null;
     if (!rawTarget) return;
     let target = rawTarget;
-    let recoveredEntryId = "";
-    if (rawTarget.draftId) {
-      const recovered = consumeScopedRecoveryDraft(rawTarget.draftId);
-      if (!recovered) return;
-      recoveredEntryId = recovered.entryId || "";
+    const recovered = rawTarget.draftId ? peekScopedRecoveryDraft(rawTarget.draftId) : null;
+    if (rawTarget.draftId && !recovered) return;
+    if (recovered) {
       target = {
         ...rawTarget,
         date: recovered.date || rawTarget.date,
@@ -228,16 +269,28 @@ Page({
     const owner = diaryDraftKey();
     const apply = () => {
       if (owner !== diaryDraftKey() || this.data.isRecording || this.data.isUploading || this.data.textSubmitting) return;
+      if (recovered && recovered.scope !== getSessionScope()) return;
       if (target.date) this.setData({targetEntryDate: target.date});
+      if (recovered?.stylePreset) {
+        this.setData({ stylePreset: recovered.stylePreset, styleLabel: STYLE_LABEL_MAP[recovered.stylePreset] });
+      }
+      if (recovered?.aspectRatio) {
+        this.setData({ aspectRatio: recovered.aspectRatio });
+      }
       if (target.text !== undefined) {
         this.onDraftTextInput({detail:{value:target.text}} as WechatMiniprogram.Input);
         this.flushTextDraft();
-        if (recoveredEntryId) {
+        if (recovered && (recovered.entryId || recovered.localId || recovered.comicIdempotencyKey || recovered.comicRequestSnapshot || recovered.stylePreset || recovered.aspectRatio)) {
           const existingDraft = readDiaryDraft(owner);
+          const trimmedText = String(target.text).trim();
           writeDiaryDraft(owner, Object.assign({}, existingDraft, {
             text: target.text,
-            entryId: recoveredEntryId,
-            entryText: String(target.text).trim(),
+            ...(recovered.entryId ? { entryId: recovered.entryId, entryText: trimmedText } : {}),
+            ...(recovered.localId ? { localId: recovered.localId, pendingText: trimmedText } : {}),
+            ...(recovered.comicIdempotencyKey ? { comicIdempotencyKey: recovered.comicIdempotencyKey } : {}),
+            ...(recovered.comicRequestSnapshot ? { comicRequestSnapshot: recovered.comicRequestSnapshot } : {}),
+            ...(recovered.stylePreset ? { stylePreset: recovered.stylePreset } : {}),
+            ...(recovered.aspectRatio ? { aspectRatio: recovered.aspectRatio } : {}),
             status: "text-draft",
             updatedAt: Date.now(),
           }));
@@ -245,22 +298,26 @@ Page({
       }
       if (target.imagePath && this.data.references.length < 3 && !this.data.references.some((item: any) => item.path === target.imagePath)) {
         const refKey = ensureIdempotencyKey();
+        const preUploaded = Boolean(recovered?.uploadedReferenceId && recovered?.entryId);
         this.persistReference(target.imagePath, refKey).then((savedPath) => {
           if (owner !== diaryDraftKey() || !this.pageActive || this.data.references.length >= 3) return;
           const next = this.data.references.concat([{
             key: refKey,
             path: savedPath,
-            id: "",
-            entryId: "",
+            id: preUploaded ? (recovered?.uploadedReferenceId || "") : "",
+            entryId: preUploaded ? (recovered?.entryId || "") : "",
             type: "combined" as const,
             typeLabel: "综合参考",
             includeInContent: true,
-            progress: 0,
-            status: "ready",
+            progress: preUploaded ? 100 : 0,
+            status: preUploaded ? "uploaded" : "ready",
             missing: false,
           }]);
           this.saveReferences(next);
         }).catch(() => {});
+      }
+      if (rawTarget.draftId && recovered) {
+        deleteScopedRecoveryDraft(rawTarget.draftId, recovered.scope);
       }
     };
     if (target.text !== undefined && (this.data.draftText || this.data.tempAudioPath || this.data.references.length)) {

@@ -198,9 +198,22 @@ function setDefaultStylePreset(style: string): void {
   } catch {}
 }
 
-function saveRecoveryDraft(draft: { text: string; date?: string; imagePath?: string; entryId?: string }): string {
+function saveRecoveryDraft(draft: {
+  text: string;
+  date?: string;
+  imagePath?: string;
+  entryId?: string;
+  localId?: string;
+  comicIdempotencyKey?: string;
+  comicRequestSnapshot?: string;
+  stylePreset?: string;
+  aspectRatio?: string;
+  uploadedReferenceId?: string;
+  expectedScope?: string;
+}): string {
   const scope = getSessionUserScope();
   if (!scope) return "";
+  if (draft.expectedScope && scope !== draft.expectedScope) return "";
   const w = getWx();
   if (!w || typeof w.setStorageSync !== "function") return "";
   try {
@@ -235,6 +248,12 @@ function saveRecoveryDraft(draft: { text: string; date?: string; imagePath?: str
       date: draft.date || "",
       imagePath: draft.imagePath || "",
       entryId: draft.entryId || "",
+      localId: draft.localId || "",
+      comicIdempotencyKey: draft.comicIdempotencyKey || "",
+      comicRequestSnapshot: draft.comicRequestSnapshot || "",
+      stylePreset: draft.stylePreset || "",
+      aspectRatio: draft.aspectRatio || "",
+      uploadedReferenceId: draft.uploadedReferenceId || "",
       updatedAt: now,
       consumed: false,
     };

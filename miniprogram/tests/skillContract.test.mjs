@@ -534,7 +534,7 @@ test("audit-2 & audit-3 fixes: account-scoped multi-draft recovery, logout clean
   const recordSrc = fs.readFileSync(path.join(root, "pages/record/index.ts"), "utf8");
   assert.match(recordSrc, /voling_default_style_preset/);
   assert.match(recordSrc, /voling_agent_recovery_drafts:/);
-  assert.match(recordSrc, /entryId:\s*recoveredEntryId/);
+  assert.match(recordSrc, /entryId:\s*recovered\.entryId/);
 
   const genSrc = fs.readFileSync(path.join(root, "pages/generation/index.ts"), "utf8");
   assert.match(genSrc, /options\.draftId/);
@@ -565,4 +565,171 @@ test("audit-2 & audit-3 fixes: account-scoped multi-draft recovery, logout clean
   // 8. AGENTS.md lists setDefaultStyle
   const agentsMd = fs.readFileSync(path.join(root, "skills/AGENTS.md"), "utf8");
   assert.match(agentsMd, /setDefaultStyle/);
+});
+
+test("audit-4 fixes: async account-switch isolation, modal cancel preserves draft, comic-jobs failure preserves jobKey", async () => {
+  // 1. P0 Async account switch mid-flight (on /entries/text failure and /comic-jobs failure)
+  for (const failStage of ["entries_text", "comic_jobs"]) {
+    const storage = new Map([
+      ["voonie_access_token", "tok-a"],
+      ["voling_session_user", "user-a"],
+    ]);
+    const wxMock = {
+      getDeviceInfo: () => ({ platform: "ios" }),
+      getAccountInfoSync: () => ({ miniProgram: { envVersion: "trial" } }),
+      getStorageSync: (k) => storage.get(k) ?? "",
+      setStorageSync: (k, v) => storage.set(k, v),
+      removeStorageSync: (k) => storage.delete(k),
+      request: (opts) => {
+        if (opts.url.endsWith("/api/v1/entries/text")) {
+          if (failStage === "entries_text") {
+            storage.set("voonie_access_token", "tok-b");
+            storage.set("voling_session_user", "user-b");
+            opts.success({ statusCode: 500, data: { detail: "boom" } });
+            return;
+          }
+          opts.success({ statusCode: 201, data: { id: "entry-a-1" } });
+          return;
+        }
+        if (opts.url.includes("/comic-jobs")) {
+          storage.set("voonie_access_token", "tok-b");
+          storage.set("voling_session_user", "user-b");
+          opts.success({ statusCode: 504, data: { detail: "timeout" } });
+          return;
+        }
+        opts.success({ statusCode: 404, data: { detail: "unmocked" } });
+      },
+    };
+    const trigger = loadSkillApi(path.join(root, "skills/diary-generation"), "apis/triggerDiaryGeneration.ts", wxMock);
+    const res = await trigger({ text: "secret-A-in-flight", confirmed: true });
+    assert.equal(res.structuredContent.status, "session_changed", `expected session_changed on ${failStage}`);
+    assert.equal(JSON.stringify(res).includes("secret-A-in-flight"), false);
+    assert.equal(storage.get("voling_agent_recovery_drafts:user-b"), undefined);
+    assert.equal(storage.get("voling_agent_recovery_drafts:user-a"), undefined);
+  }
+
+  // 2. P1 Comic job timeout preserves comicIdempotencyKey + comicRequestSnapshot + entryId
+  let capturedJobKey = "";
+  const timeoutEnv = createWxEnv({
+    sessionUser: "user-a",
+    requests: [
+      { match: (o) => o.url.endsWith("/api/v1/entries/text"), reply: () => ({ statusCode: 201, data: { id: "entry-77" } }) },
+      {
+        match: (o) => o.url.includes("/comic-jobs"),
+        reply: (o) => {
+          capturedJobKey = o.header["Idempotency-Key"] || "";
+          return { statusCode: 504, data: { detail: "gateway timeout" } };
+        },
+      },
+    ],
+  });
+  const triggerTimeout = loadSkillApi(path.join(root, "skills/diary-generation"), "apis/triggerDiaryGeneration.ts", timeoutEnv.wx);
+  const timeoutRes = await triggerTimeout({
+    text: "傍晚的晚霞",
+    stylePreset: "retro_comic",
+    aspectRatio: "1:1",
+    confirmed: true,
+  });
+  assert.equal(timeoutRes.structuredContent.status, "navigation_pending");
+  assert.equal(timeoutRes.structuredContent.entryId, "entry-77");
+  const parsedTimeout = handoff.parseHandoff({ path: "/pages/record/index", query: timeoutRes.handoff.query });
+  assert.ok(parsedTimeout && parsedTimeout.draftId && parsedTimeout.entryId === "entry-77");
+  const storedMap = timeoutEnv.storage.get("voling_agent_recovery_drafts:user-a");
+  const savedRecord = storedMap[parsedTimeout.draftId];
+  assert.equal(savedRecord.comicIdempotencyKey, capturedJobKey);
+  assert.equal(savedRecord.stylePreset, "retro_comic");
+  assert.equal(savedRecord.aspectRatio, "1:1");
+  assert.equal(
+    savedRecord.comicRequestSnapshot,
+    JSON.stringify({ text: "傍晚的晚霞", ids: [], style: "retro_comic", aspect: "1:1", character: "official:xia" }),
+  );
+
+  // 3. P1 Real pages/record/index.ts consumeAgentHandoff: cancelling overwrite ("保留原稿") keeps draft, confirming deletes it and restores jobKey
+  const recordSource = fs.readFileSync(path.join(root, "pages/record/index.ts"), "utf8");
+  const recordJs = ts.transpileModule(recordSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+
+  let modalConfirmNext = false;
+  const pageStorage = timeoutEnv.storage;
+  const draftWrites = new Map();
+  let pageConfig = null;
+  const wxPageMock = {
+    getStorageSync: (k) => pageStorage.get(k) ?? "",
+    setStorageSync: (k, v) => pageStorage.set(k, v),
+    removeStorageSync: (k) => pageStorage.delete(k),
+    showModal: ({ success }) => success({ confirm: modalConfirmNext }),
+  };
+  const appMock = { globalData: { agentHandoffState: null } };
+  const recordRequire = (specifier) => {
+    if (specifier === "../../utils/agent-handoff") return handoff;
+    if (specifier === "../../utils/api") {
+      return {
+        diaryDraftKey: () => "voonie_diary_draft:user-a",
+        ensureIdempotencyKey: () => "k-1",
+        getSessionScope: () => "user-a",
+        uploadVoiceFile: () => {}, polishTranscript: () => {}, confirmVoiceEntry: () => {},
+        createTextEntry: () => {}, saveQuickNoteDiary: () => {}, createComicJob: () => {},
+        uploadDiaryReference: () => {}, localTimezone: () => "Asia/Shanghai", nowIsoDate: () => "",
+        getCurrentUser: () => {}, getActiveCharacterId: () => "official:xia", findJobByKey: () => {},
+        invalidateDiaryCache: () => {}, registerLocalRecording: () => {},
+      };
+    }
+    if (specifier === "../../utils/draftStorage") {
+      return {
+        readDiaryDraft: (k) => draftWrites.get(k) || {},
+        writeDiaryDraft: (k, v) => { draftWrites.set(k, v); return true; },
+        removeDiaryDraft: (k) => draftWrites.delete(k),
+        writeTextDraft: () => true,
+      };
+    }
+    if (specifier === "../../utils/recorder") return { recorderInstance: { setCallbacks() {}, stop() {}, pause() {} } };
+    if (specifier === "../../utils/nav") return { getNavInfo: () => ({ statusBarHeight: 20, navBarHeight: 44, navRightPadding: 96 }) };
+    if (specifier === "../../utils/privacy") return { ensurePrivacyAuthorized: async () => true };
+    if (specifier === "../../utils/transcriptLayout") return { paragraphizeTranscript: (s) => [s] };
+    if (specifier === "../../utils/asyncPool") return { createPool: () => async (fn) => fn() };
+    if (specifier === "../../utils/referenceDraft") return { normalizeReferences: () => [], paragraphAnchor: () => "" };
+    if (specifier === "../../utils/homeShare") return { enableHomeShareMenu: () => {}, homeShareHandlers: {} };
+    if (specifier === "../../utils/subscribe") return { isDiaryReadyNotifyEnabled: () => true, requestDiaryReadySubscribe: async () => ({}), resolveMiniProgramState: () => "trial" };
+    throw new Error(`Unexpected require: ${specifier}`);
+  };
+  vm.runInNewContext(recordJs, {
+    module: { exports: {} },
+    exports: {},
+    require: recordRequire,
+    wx: wxPageMock,
+    getApp: () => appMock,
+    Page: (cfg) => { pageConfig = cfg; },
+    console, Date, Math, Set, Map, Array, Object, String, Number, Boolean, RegExp, Error, Promise, JSON,
+    setTimeout, clearTimeout, encodeURIComponent, decodeURIComponent,
+  });
+
+  const pageInstance = {
+    ...pageConfig,
+    data: { ...pageConfig.data, draftText: "原稿内容", references: [] },
+    setData(patch) { Object.assign(this.data, patch); },
+    onDraftTextInput(e) { this.data.draftText = e.detail.value; },
+    flushTextDraft() {},
+    persistReference: async (p) => p,
+    saveReferences(next) { this.data.references = next; },
+  };
+
+  // First click: user taps "保留原稿" (confirm: false) -> draft stays in storage & editor keeps "原稿内容"
+  modalConfirmNext = false;
+  pageInstance.agentDraftQuery = parsedTimeout;
+  pageInstance.consumeAgentHandoff();
+  assert.equal(pageInstance.data.draftText, "原稿内容");
+  assert.ok(pageStorage.get("voling_agent_recovery_drafts:user-a")[parsedTimeout.draftId]);
+
+  // Second click: user taps "替换草稿" (confirm: true) -> editor updates, jobKey/entryId restored, draft deleted
+  modalConfirmNext = true;
+  pageInstance.agentDraftQuery = parsedTimeout;
+  pageInstance.consumeAgentHandoff();
+  assert.equal(pageInstance.data.draftText, "傍晚的晚霞");
+  assert.equal(pageInstance.data.stylePreset, "retro_comic");
+  assert.equal(pageInstance.data.aspectRatio, "1:1");
+  assert.equal(pageStorage.get("voling_agent_recovery_drafts:user-a"), undefined);
+  const restoredDraft = draftWrites.get("voonie_diary_draft:user-a");
+  assert.equal(restoredDraft.entryId, "entry-77");
+  assert.equal(restoredDraft.comicIdempotencyKey, capturedJobKey);
 });

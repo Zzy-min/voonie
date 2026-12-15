@@ -6,6 +6,7 @@ const {
   OFFICIAL_CHARACTERS,
   getActiveCharacterId,
   getDefaultStylePreset,
+  getSessionUserScope,
   isDiaryReadyNotifyEnabled,
   resolveMiniProgramState,
   saveRecoveryDraft,
@@ -47,6 +48,14 @@ function buildRecoveryLinks(draftId: string, entryId = "") {
   };
 }
 
+function sessionChangedResponse() {
+  return {
+    isError: false,
+    content: [{ type: "text", text: "检测到登录账号已切换或退出，本次操作已安全中止，未保存跨账号草稿。" }],
+    structuredContent: { status: "session_changed" },
+  };
+}
+
 (module as any).exports = async function triggerDiaryGeneration(args: Record<string, any> = {}, context: Record<string, any> = {}) {
   const allowed = ["text", "date", "stylePreset", "aspectRatio", "imagePath", "confirmed"];
   if (!args || typeof args !== "object" || Array.isArray(args) || Object.keys(args).some((k) => !allowed.includes(k))) {
@@ -74,7 +83,13 @@ function buildRecoveryLinks(draftId: string, entryId = "") {
 
   // P0-3: 代码层强制校验 confirmed === true，绝不在未获用户明确确认时发起生成
   if (args.confirmed !== true) {
-    const draftId = saveRecoveryDraft({ text: rawText, date: args.date || "", imagePath: args.imagePath || "" });
+    const requestScope = getSessionUserScope();
+    const draftId = saveRecoveryDraft({
+      text: rawText,
+      date: args.date || "",
+      imagePath: args.imagePath || "",
+      expectedScope: requestScope,
+    });
     const links = buildRecoveryLinks(draftId);
     return {
       isError: false,
@@ -95,6 +110,9 @@ function buildRecoveryLinks(draftId: string, entryId = "") {
   const auth = await ensureSkillAuth();
   if (!auth.ok) return auth.response;
 
+  const requestScope = getSessionUserScope();
+  if (!requestScope) return sessionChangedResponse();
+
   // P0-2: 后端 TextEntryCreate.entry_date 要求带 UTC 时区偏移的完整 ISO 时间
   const entryDateIso = args.date ? `${args.date}T12:00:00+08:00` : new Date().toISOString();
   const entryKey = makeKey("skill_entry");
@@ -110,8 +128,16 @@ function buildRecoveryLinks(draftId: string, entryId = "") {
         timezone: "Asia/Shanghai",
       },
     });
+    if (getSessionUserScope() !== requestScope) return sessionChangedResponse();
   } catch {
-    const draftId = saveRecoveryDraft({ text: rawText, date: args.date || "", imagePath: args.imagePath || "" });
+    if (getSessionUserScope() !== requestScope) return sessionChangedResponse();
+    const draftId = saveRecoveryDraft({
+      text: rawText,
+      date: args.date || "",
+      imagePath: args.imagePath || "",
+      localId: entryKey,
+      expectedScope: requestScope,
+    });
     const links = buildRecoveryLinks(draftId);
     return {
       isError: false,
@@ -138,12 +164,21 @@ function buildRecoveryLinks(draftId: string, entryId = "") {
         "image_file",
         { reference_type: "combined", include_in_content: "true", paragraph_anchor: "" },
       );
+      if (getSessionUserScope() !== requestScope) return sessionChangedResponse();
       if (!refRes || !refRes.id) {
         throw new Error("missing_reference_id");
       }
       referenceIds = [String(refRes.id)];
     } catch {
-      const draftId = saveRecoveryDraft({ text: rawText, date: args.date || "", imagePath: args.imagePath || "", entryId });
+      if (getSessionUserScope() !== requestScope) return sessionChangedResponse();
+      const draftId = saveRecoveryDraft({
+        text: rawText,
+        date: args.date || "",
+        imagePath: args.imagePath || "",
+        entryId,
+        localId: entryKey,
+        expectedScope: requestScope,
+      });
       const links = buildRecoveryLinks(draftId, entryId);
       return {
         isError: false,
@@ -163,14 +198,17 @@ function buildRecoveryLinks(draftId: string, entryId = "") {
     }
   }
 
+  if (getSessionUserScope() !== requestScope) return sessionChangedResponse();
+
   const activeCharId = getActiveCharacterId();
   const official = OFFICIAL_CHARACTERS.find((c: any) => c.id === activeCharId);
   const chosenStyle = args.stylePreset || getDefaultStylePreset();
+  const chosenAspectRatio = args.aspectRatio || "4:3";
   const miniprogramState = resolveMiniProgramState();
   const notifyEnabled = isDiaryReadyNotifyEnabled();
 
   const jobPayload: Record<string, any> = {
-    aspect_ratio: args.aspectRatio || "4:3",
+    aspect_ratio: chosenAspectRatio,
     notify_on_complete: notifyEnabled,
     miniprogram_state: miniprogramState,
   };
@@ -185,6 +223,13 @@ function buildRecoveryLinks(draftId: string, entryId = "") {
     jobPayload.character_id = activeCharId;
   }
 
+  const comicRequestSnapshot = JSON.stringify({
+    text: rawText,
+    ids: referenceIds || [],
+    style: chosenStyle,
+    aspect: chosenAspectRatio,
+    character: activeCharId,
+  });
   const jobKey = makeKey("skill_job");
   let job: any;
   try {
@@ -193,8 +238,22 @@ function buildRecoveryLinks(draftId: string, entryId = "") {
       header: { "Idempotency-Key": jobKey },
       data: jobPayload,
     });
+    if (getSessionUserScope() !== requestScope) return sessionChangedResponse();
   } catch {
-    const draftId = saveRecoveryDraft({ text: rawText, date: args.date || "", imagePath: args.imagePath || "", entryId });
+    if (getSessionUserScope() !== requestScope) return sessionChangedResponse();
+    const draftId = saveRecoveryDraft({
+      text: rawText,
+      date: args.date || "",
+      imagePath: args.imagePath || "",
+      entryId,
+      localId: entryKey,
+      comicIdempotencyKey: jobKey,
+      comicRequestSnapshot,
+      stylePreset: chosenStyle,
+      aspectRatio: chosenAspectRatio,
+      uploadedReferenceId: referenceIds?.[0] || "",
+      expectedScope: requestScope,
+    });
     const links = buildRecoveryLinks(draftId, entryId);
     return {
       isError: false,
@@ -221,6 +280,7 @@ function buildRecoveryLinks(draftId: string, entryId = "") {
           fail: () => resolve({}),
         });
       });
+      if (getSessionUserScope() !== requestScope) return sessionChangedResponse();
       if (subRes[DIARY_READY_SUBSCRIBE_TMPL_ID] === "accept") {
         const subApiRes = await skillRequest(`/api/v1/jobs/${encodeURIComponent(jobId)}/subscribe`, {
           method: "POST",
@@ -229,6 +289,7 @@ function buildRecoveryLinks(draftId: string, entryId = "") {
             miniprogram_state: miniprogramState,
           },
         }).catch(() => null);
+        if (getSessionUserScope() !== requestScope) return sessionChangedResponse();
         subscribeAccepted = Boolean(subApiRes && subApiRes.subscribed === true);
       }
     } catch {
