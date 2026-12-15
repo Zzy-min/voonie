@@ -1089,3 +1089,111 @@ test("ux-5 fixes: auto-cancel short/unrecognizable voice recording and pet chat 
   assert.equal(pageInstance.data.uploadFailed, false);
   assert.ok(unlinkedPaths.includes("wxfile://short2.aac"));
 });
+
+test("ux-6 fixes: settings headers & scroll-view inner wrappers, discard failed audio button, retry auto-cancel", async () => {
+  // 1. All 4 settings/detail pages use left-aligned flex headers, padding-bottom:0 on root, height:0 on scroll-view, and inner wrapper
+  for (const [page, scrollCls] of [
+    ["legal", "legal-scroll"],
+    ["feedback", "feedback-scroll"],
+    ["account-security", "security-scroll"],
+    ["characters", "character-scroll"],
+  ]) {
+    const wxml = fs.readFileSync(path.join(root, `pages/${page}/index.wxml`), "utf8");
+    const wxss = fs.readFileSync(path.join(root, `pages/${page}/index.wxss`), "utf8");
+    assert.match(wxml, new RegExp(`class="${scrollCls}-inner"`));
+    assert.equal(wxss.includes("position:absolute"), false);
+    assert.match(wxss, /padding-bottom:\s*0/);
+    assert.match(wxss, new RegExp(`\\.${scrollCls}\\s*\\{[^}]*height:\\s*0`));
+  }
+
+  // 2. Record page exposes 放弃录音 button and auto-cancels when retry fails with 500 upload_failed
+  const recordWxml = fs.readFileSync(path.join(root, "pages/record/index.wxml"), "utf8");
+  assert.match(recordWxml, /bindtap="onDiscardFailedAudio"[^>]*>放弃录音/);
+
+  const recordSource = fs.readFileSync(path.join(root, "pages/record/index.ts"), "utf8");
+  const recordJs = ts.transpileModule(recordSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+
+  let pageConfig = null;
+  let unlinked = [];
+  let drafts = new Map([["voonie_diary_draft:user-a", { audioPath: "wxfile://retry1.aac", localId: "loc-r1", status: "upload_failed" }]]);
+  const recordRequire = (specifier) => {
+    if (specifier === "../../utils/agent-handoff") return handoff;
+    if (specifier === "../../utils/api") {
+      return {
+        diaryDraftKey: () => "voonie_diary_draft:user-a",
+        ensureIdempotencyKey: () => "k-1",
+        getSessionScope: () => "user-a",
+        uploadVoiceFile: async () => {
+          const err = new Error("语音上传转写失败，请稍后重试");
+          err.status = 500;
+          err.code = "upload_failed";
+          throw err;
+        },
+        polishTranscript: () => {}, confirmVoiceEntry: () => {},
+        createTextEntry: () => {}, saveQuickNoteDiary: () => {}, createComicJob: () => {},
+        uploadDiaryReference: () => {}, localTimezone: () => "Asia/Shanghai", nowIsoDate: () => "2026-12-15T12:00:00+08:00",
+        getCurrentUser: () => {}, getActiveCharacterId: () => "official:xia", findJobByKey: () => {},
+        invalidateDiaryCache: () => {}, registerLocalRecording: () => {},
+      };
+    }
+    if (specifier === "../../utils/draftStorage") {
+      return {
+        readDiaryDraft: (k) => drafts.get(k) || {},
+        writeDiaryDraft: (k, v) => { drafts.set(k, v); return true; },
+        removeDiaryDraft: (k) => drafts.delete(k),
+        writeTextDraft: () => true,
+      };
+    }
+    if (specifier === "../../utils/recorder") return { recorderInstance: { setCallbacks() {}, stop() {}, pause() {} } };
+    if (specifier === "../../utils/nav") return { getNavInfo: () => ({ statusBarHeight: 20, navBarHeight: 44, navRightPadding: 96 }) };
+    if (specifier === "../../utils/privacy") return { ensurePrivacyAuthorized: async () => true };
+    if (specifier === "../../utils/transcriptLayout") return { paragraphizeTranscript: (s) => s };
+    if (specifier === "../../utils/asyncPool") return { createPool: () => async (fn) => fn() };
+    if (specifier === "../../utils/referenceDraft") return { normalizeReferences: () => [], paragraphAnchor: () => "" };
+    if (specifier === "../../utils/homeShare") return { enableHomeShareMenu: () => {}, homeShareHandlers: {} };
+    if (specifier === "../../utils/subscribe") return { isDiaryReadyNotifyEnabled: () => true, requestDiaryReadySubscribe: async () => ({}), resolveMiniProgramState: () => "trial" };
+    throw new Error(`Unexpected require: ${specifier}`);
+  };
+  vm.runInNewContext(recordJs, {
+    module: { exports: {} },
+    exports: {},
+    require: recordRequire,
+    wx: {
+      getStorageSync: () => "",
+      setStorageSync: () => {},
+      removeStorageSync: () => {},
+      showToast: () => {},
+      showModal: () => { throw new Error("must not show retry modal"); },
+      getFileSystemManager: () => ({ accessSync: () => {}, unlinkSync: (p) => unlinked.push(p) }),
+    },
+    getApp: () => ({ globalData: { agentHandoffState: null } }),
+    Page: (cfg) => { pageConfig = cfg; },
+    console, Date, Math, Set, Map, Array, Object, String, Number, Boolean, RegExp, Error, Promise, JSON,
+    setTimeout, clearTimeout, encodeURIComponent, decodeURIComponent,
+  });
+
+  const pageInstance = {
+    ...pageConfig,
+    pageActive: true,
+    data: { ...pageConfig.data, tempAudioPath: "wxfile://retry1.aac", draftLocalId: "loc-r1", uploadFailed: true },
+    setData(patch) { Object.assign(this.data, patch); },
+    flushTextDraft() { return true; },
+  };
+  await pageInstance.onRetryUpload();
+  assert.equal(pageInstance.data.uploadFailed, false);
+  assert.equal(pageInstance.data.tempAudioPath, "");
+  assert.ok(unlinked.includes("wxfile://retry1.aac"));
+  assert.equal(drafts.get("voonie_diary_draft:user-a"), undefined);
+
+  // 3. Explicit onDiscardFailedAudio() also removes saved failed audio
+  drafts.set("voonie_diary_draft:user-a", { audioPath: "wxfile://manual.aac", localId: "loc-m1", status: "upload_failed" });
+  pageInstance.data.tempAudioPath = "wxfile://manual.aac";
+  pageInstance.data.draftLocalId = "loc-m1";
+  pageInstance.data.uploadFailed = true;
+  pageInstance.onDiscardFailedAudio();
+  assert.equal(pageInstance.data.uploadFailed, false);
+  assert.ok(unlinked.includes("wxfile://manual.aac"));
+  assert.equal(drafts.get("voonie_diary_draft:user-a"), undefined);
+});

@@ -4,10 +4,11 @@
       <view class="back-btn" bindtap="onBack"><image src="/assets/icons/icon-back.svg" mode="aspectFit" /></view>
       <text class="header-title">角色集</text>
     </view>
-    <text class="header-sub" style="padding-right: {{navRightPadding}}px;">选择主角后，新生成的日记会保持其外貌与画风。</text>
+    <text class="header-sub">选择主角后，新生成的日记会保持其外貌与画风。</text>
   </view>
 
   <scroll-view class="character-scroll" scroll-y>
+    <view class="character-scroll-inner">
     <view class="section-heading official-heading">
       <view><text class="section-title">官方角色</text><text class="section-note">选择后立即用于新日记</text></view>
       <text class="default-link" bindtap="onUseDefault">恢复默认</text>
@@ -79,6 +80,7 @@
         </view>
       </view>
       </view>
+    </view>
     </view>
   </scroll-view>
 

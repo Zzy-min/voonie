@@ -201,8 +201,16 @@
   color: #ABA094;
 }
 
-.retry-upload-btn {
+.retry-upload-actions {
   margin-top: 20rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18rpx;
+}
+
+.retry-upload-btn {
+  margin-top: 0;
   padding: 0 34rpx;
   line-height: 64rpx;
   border-radius: 32rpx;
@@ -212,6 +220,19 @@
 }
 
 .retry-upload-btn::after { border: 0; }
+
+.discard-upload-btn {
+  margin-top: 0;
+  padding: 0 30rpx;
+  line-height: 64rpx;
+  border-radius: 32rpx;
+  background: #FFFDF8;
+  border: 1rpx solid #E5D6C5;
+  color: #8C6D58;
+  font-size: 24rpx;
+}
+
+.discard-upload-btn::after { border: 0; }
 
 .transcript-card {
   margin: 8rpx 0 24rpx;

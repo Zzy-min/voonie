@@ -1,10 +1,11 @@
-.security-page { height: 100vh; min-height: 0; overflow: hidden; background: #fff9f1; }
-.security-header { padding: 0 40rpx; border-bottom: 1rpx solid #eee3d5; background: #fffdf8; }
-.header-nav { display: flex; align-items: center; gap: 12rpx; box-sizing: border-box; }
+.security-page { height: 100vh; min-height: 0; padding-bottom: 0; overflow: hidden; background: #fff9f1; }
+.security-header { flex: none; padding: 0; border-bottom: 1rpx solid #eee3d5; background: #fffdf8; }
+.header-nav { display: flex; align-items: center; gap: 12rpx; padding-left: 24rpx; box-sizing: border-box; }
 .back-btn { flex: none; width: 64rpx; height: 64rpx; display: flex; align-items: center; justify-content: center; }
 .back-btn image { width: 34rpx; height: 34rpx; }
-.header-title { flex: 1; min-width: 0; color: #3e3026; font-size: 32rpx; font-weight: 650; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.security-scroll { flex: 1; min-height: 0; width: 100%; padding: 32rpx 40rpx calc(56rpx + env(safe-area-inset-bottom)); box-sizing: border-box; }
+.header-title { flex: 1; min-width: 0; color: #3e3026; font-size: 32rpx; font-weight: 650; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.security-scroll { flex: 1; height: 0; min-height: 0; width: 100%; }
+.security-scroll-inner { padding: 32rpx 40rpx calc(48rpx + env(safe-area-inset-bottom)); box-sizing: border-box; }
 .intro-card { padding: 30rpx; border: 1rpx solid #eee3d5; border-radius: 24rpx; background: #fffdf8; }
 .intro-title { display: block; color: #3e3026; font-size: 30rpx; font-weight: 650; }
 .intro-copy { display: block; margin-top: 10rpx; color: #7c6a5c; font-size: 23rpx; line-height: 1.65; }

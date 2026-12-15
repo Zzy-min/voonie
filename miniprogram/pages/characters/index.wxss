@@ -1,19 +1,21 @@
 .character-page {
   height: 100vh;
   min-height: 0;
+  padding-bottom: 0;
   display: flex;
   flex-direction: column;
   background: #fff9f1;
   overflow: hidden;
 }
 .field-placeholder { color: #a89789; font-size: 27rpx; font-family: "PingFang SC", "Microsoft YaHei", sans-serif; }
-.character-header { padding: 0 40rpx 22rpx; border-bottom: 1rpx solid #eee3d5; background: #fffdf8; }
-.header-nav { display: flex; align-items: center; gap: 12rpx; box-sizing: border-box; }
+.character-header { flex: none; padding: 0 0 18rpx; border-bottom: 1rpx solid #eee3d5; background: #fffdf8; }
+.header-nav { display: flex; align-items: center; gap: 12rpx; padding-left: 24rpx; box-sizing: border-box; }
 .back-btn { flex: none; width: 64rpx; height: 64rpx; display: flex; align-items: center; justify-content: center; }
 .back-btn image { width: 34rpx; height: 34rpx; }
-.header-title { flex: 1; min-width: 0; color: #3e3026; font-size: 32rpx; font-weight: 650; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.header-sub { display: block; padding-left: 64rpx; color: #7c6a5c; font-size: 22rpx; line-height: 1.5; text-align: center; box-sizing: border-box; }
-.character-scroll { flex: 1; min-height: 0; width: 100%; padding: 32rpx 40rpx calc(60rpx + env(safe-area-inset-bottom)); box-sizing: border-box; }
+.header-title { flex: 1; min-width: 0; color: #3e3026; font-size: 32rpx; font-weight: 650; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.header-sub { display: block; padding: 4rpx 40rpx 0; color: #7c6a5c; font-size: 22rpx; line-height: 1.5; text-align: left; box-sizing: border-box; }
+.character-scroll { flex: 1; height: 0; min-height: 0; width: 100%; }
+.character-scroll-inner { padding: 28rpx 40rpx calc(48rpx + env(safe-area-inset-bottom)); box-sizing: border-box; }
 .official-heading { margin-top: 0 !important; }
 .section-note { display: block; margin-top: 5rpx; color: #a89789; font-size: 20rpx; }
 .official-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18rpx; }

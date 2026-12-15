@@ -848,7 +848,14 @@ export async function uploadVoiceFile(
           if (sentRevision === sessionRevision) clearTokens();
           finishReject(new ApiError(401, "unauthorized", "登录会话已过期，请重新登录"));
         } else {
-          finishReject(new ApiError(res.statusCode, "upload_failed", "语音上传转写失败，请稍后重试"));
+          let errCode = "upload_failed";
+          let errMsg = "语音上传转写失败，请稍后重试";
+          try {
+            const parsed = JSON.parse(String(res.data || ""));
+            errCode = parsed?.error?.code || parsed?.code || errCode;
+            errMsg = parsed?.error?.message || parsed?.detail || parsed?.message || errMsg;
+          } catch {}
+          finishReject(new ApiError(res.statusCode, errCode, errMsg));
         }
       },
       fail: (err) => {

@@ -1036,7 +1036,7 @@ Page({
     wx.showToast({ title: reasonToast, icon: "none" });
   },
 
-  async handleRecordFinished(filePath: string, localId: string) {
+  async handleRecordFinished(filePath: string, localId: string, isRetry = false) {
     this.flushTextDraft();
     if (this.data.isUploading) return;
     // The upload endpoint authenticates this request; its 401 handler refreshes
@@ -1104,12 +1104,22 @@ Page({
     } catch (err: any) {
       if (!this.pageActive || ownerKey !== diaryDraftKey()) return;
       const errText = `${err?.code || ""} ${err?.message || ""}`;
+      const isNetworkError =
+        err?.code === "network_error" ||
+        err?.code === "network_timeout" ||
+        err?.code === "request_domain_not_configured";
       const isUnrecognizableOrTooShort =
         err?.status === 400 ||
         err?.status === 422 ||
-        /empty|no_speech|unintelligible|too_short|short|duration|transcript|未识别|无法识别|太短|时长过短/i.test(errText);
-      if (isUnrecognizableOrTooShort) {
-        this.discardAudioRecording(ownerKey, filePath, localId, "未识别到有效文字，已自动取消");
+        err?.status === 409 ||
+        /empty|no_speech|unintelligible|too_short|short|duration|transcript|file not found|no such file|asr|transcribe|未识别|无法识别|太短|时长过短/i.test(errText);
+      if (isUnrecognizableOrTooShort || (isRetry && !isNetworkError)) {
+        this.discardAudioRecording(
+          ownerKey,
+          filePath,
+          localId,
+          isRetry ? "重新听写未识别到有效文字，已自动取消录音" : "未识别到有效文字，已自动取消",
+        );
         return;
       }
       this.setData({ isUploading: false, uploadFailed: true });
@@ -1136,14 +1146,32 @@ Page({
   },
 
   onRetryUpload() {
-    const draft = readDiaryDraft(diaryDraftKey());
+    const ownerKey = diaryDraftKey();
+    const draft = readDiaryDraft(ownerKey);
     const filePath = this.data.tempAudioPath || (draft && draft.audioPath);
     const localId = this.data.draftLocalId || (draft && draft.localId);
     if (!filePath || !localId) {
-      wx.showToast({ title: "未找到可重试的录音", icon: "none" });
+      this.discardAudioRecording(ownerKey, filePath || "", localId || "", "原录音已失效，已自动清理");
       return;
     }
-    this.handleRecordFinished(filePath, localId);
+    try {
+      const fs = wx.getFileSystemManager?.();
+      if (fs && typeof fs.accessSync === "function") {
+        fs.accessSync(filePath);
+      }
+    } catch {
+      this.discardAudioRecording(ownerKey, filePath, localId, "录音文件已失效，已自动取消");
+      return;
+    }
+    return this.handleRecordFinished(filePath, localId, true);
+  },
+
+  onDiscardFailedAudio() {
+    const ownerKey = diaryDraftKey();
+    const draft = readDiaryDraft(ownerKey);
+    const filePath = this.data.tempAudioPath || (draft && draft.audioPath) || "";
+    const localId = this.data.draftLocalId || (draft && draft.localId) || "";
+    this.discardAudioRecording(ownerKey, filePath, localId, "已取消并删除该段录音");
   },
 
   restoreAudioDraft() {

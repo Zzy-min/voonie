@@ -36,7 +36,10 @@
         <text wx:elif="{{draftText}}">下面是你刚才说的/写的，可以改完再整理</text>
         <text wx:else>点橙色按钮开始说，或直接在下方写</text>
       </view>
-      <button wx:if="{{uploadFailed}}" class="retry-upload-btn" loading="{{isUploading}}" disabled="{{isUploading}}" bindtap="onRetryUpload">重新听写</button>
+      <view wx:if="{{uploadFailed}}" class="retry-upload-actions">
+        <button class="retry-upload-btn" loading="{{isUploading}}" disabled="{{isUploading}}" bindtap="onRetryUpload">重新听写</button>
+        <button class="discard-upload-btn" disabled="{{isUploading}}" bindtap="onDiscardFailedAudio">放弃录音</button>
+      </view>
     </view>
 
     <view class="transcript-card">

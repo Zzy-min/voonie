@@ -12,6 +12,7 @@
     <button class="retry-btn" bindtap="onRetry">重新加载</button>
   </view>
   <scroll-view class="security-scroll" scroll-y wx:else>
+    <view class="security-scroll-inner">
     <view class="intro-card">
       <text class="intro-title">{{required ? '请先完成微信认证' : '微信认证优先'}}</text>
       <text class="intro-copy">微信是 Voling 日记的主身份。绑定后，邮箱或手机号只作为同一账号的辅助登录方式，日记、绘本与回忆不会重复创建。</text>
@@ -56,6 +57,7 @@
       <text class="danger-title">数据与账号</text>
       <text class="danger-copy">注销会永久删除服务端的日记、图片、录音、AI 生成记录和账号设置。</text>
       <button class="delete-account-btn" loading="{{action === 'delete'}}" disabled="{{action !== ''}}" bindtap="onDeleteAccount">清空全部数据并注销账号</button>
+    </view>
     </view>
   </scroll-view>
 </view>
