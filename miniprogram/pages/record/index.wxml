@@ -15,7 +15,7 @@
   </view>
 
   <scroll-view class="record-body" scroll-y>
-    <view class="record-stage {{draftText ? 'compact' : ''}}">
+    <view class="record-stage">
       <view class="listening-dog-box">
         <image class="listening-dog-img voonie-mascot voonie-mascot--hero anim-breathe" src="/assets/images/voonie/voonie-listen.png" mode="aspectFit" />
       </view>

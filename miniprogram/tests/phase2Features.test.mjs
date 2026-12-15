@@ -537,6 +537,10 @@ test("final UI spec contracts across bookshelf, record, pet, calendar, and profi
   assert.ok(recordWxml.includes("onSaveQuickNote"));
   assert.ok(recordWxml.includes("onSubmitText"));
   assert.equal(recordWxml.includes("page-container"), false);
+  assert.equal(recordWxml.includes("compact"), false);
+
+  const recordWxss = fs.readFileSync(path.join(root, "pages/record/index.wxss"), "utf8");
+  assert.equal(recordWxss.includes(".record-stage.compact"), false);
 
   const petWxss = fs.readFileSync(path.join(root, "pages/pet/index.wxss"), "utf8");
   assert.ok(petWxss.includes("124rpx"));
@@ -727,7 +731,7 @@ test("tab switch does not flicker custom-tab-bar or wipe home covers on warm ref
       diarySyncLabel: () => "",
       diaryDraftKey: () => "draft",
       listDiaries: async () => [
-        { id: "d-home-1", title: "今日晴", mood: "开心", entry_date: "2026-12-14", panels: [{ image_url: "/home1.png" }] },
+        { id: "d-home-1", title: "今日晴", mood: "开心", entry_date: new Date().toISOString(), panels: [{ image_url: "/home1.png" }] },
       ],
     },
   });
