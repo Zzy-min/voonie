@@ -206,33 +206,38 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 18rpx;
+  gap: 20rpx;
+}
+
+.retry-upload-btn,
+.discard-upload-btn {
+  flex: none;
+  height: 68rpx;
+  padding: 0 38rpx;
+  border-radius: 999rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24rpx;
+  font-weight: 500;
+  box-sizing: border-box;
 }
 
 .retry-upload-btn {
-  margin-top: 0;
-  padding: 0 34rpx;
-  line-height: 64rpx;
-  border-radius: 32rpx;
   background: #5A4332;
   color: #FFFFFF;
-  font-size: 24rpx;
 }
 
-.retry-upload-btn::after { border: 0; }
-
 .discard-upload-btn {
-  margin-top: 0;
-  padding: 0 30rpx;
-  line-height: 64rpx;
-  border-radius: 32rpx;
   background: #FFFDF8;
   border: 1rpx solid #E5D6C5;
   color: #8C6D58;
-  font-size: 24rpx;
 }
 
-.discard-upload-btn::after { border: 0; }
+.retry-upload-btn.disabled,
+.discard-upload-btn.disabled {
+  opacity: 0.45;
+}
 
 .transcript-card {
   margin: 8rpx 0 24rpx;

@@ -1146,6 +1146,7 @@ Page({
   },
 
   onRetryUpload() {
+    if (this.data.isUploading) return;
     const ownerKey = diaryDraftKey();
     const draft = readDiaryDraft(ownerKey);
     const filePath = this.data.tempAudioPath || (draft && draft.audioPath);
@@ -1167,6 +1168,7 @@ Page({
   },
 
   onDiscardFailedAudio() {
+    if (this.data.isUploading) return;
     const ownerKey = diaryDraftKey();
     const draft = readDiaryDraft(ownerKey);
     const filePath = this.data.tempAudioPath || (draft && draft.audioPath) || "";

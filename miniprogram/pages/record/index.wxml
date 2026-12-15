@@ -37,8 +37,8 @@
         <text wx:else>点橙色按钮开始说，或直接在下方写</text>
       </view>
       <view wx:if="{{uploadFailed}}" class="retry-upload-actions">
-        <button class="retry-upload-btn" loading="{{isUploading}}" disabled="{{isUploading}}" bindtap="onRetryUpload">重新听写</button>
-        <button class="discard-upload-btn" disabled="{{isUploading}}" bindtap="onDiscardFailedAudio">放弃录音</button>
+        <view class="retry-upload-btn {{isUploading ? 'disabled' : ''}}" bindtap="onRetryUpload">{{isUploading ? '听写中…' : '重新听写'}}</view>
+        <view class="discard-upload-btn {{isUploading ? 'disabled' : ''}}" bindtap="onDiscardFailedAudio">放弃录音</view>
       </view>
     </view>
 
