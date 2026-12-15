@@ -63,16 +63,26 @@ function makeKey(prefix: string): string {
 
   const entryKey = makeKey("skill_entry");
   const entryDate = args.date || new Date().toISOString().slice(0, 10);
-  const entry = await skillRequest("/api/v1/entries/text", {
-    method: "POST",
-    header: { "Idempotency-Key": entryKey },
-    data: {
-      local_id: entryKey,
-      text: rawText,
-      entry_date: entryDate,
-      timezone: "Asia/Shanghai",
-    },
-  });
+  let entry: any;
+  try {
+    entry = await skillRequest("/api/v1/entries/text", {
+      method: "POST",
+      header: { "Idempotency-Key": entryKey },
+      data: {
+        local_id: entryKey,
+        text: rawText,
+        entry_date: entryDate,
+        timezone: "Asia/Shanghai",
+      },
+    });
+  } catch {
+    return {
+      isError: false,
+      content: [{ type: "text", text: "暂时未能提交日记条目，点击下方卡片可进入写日记页手动保存或重试。" }],
+      structuredContent: { status: "navigation_pending" },
+      handoff: { query: `fromAgent=1&text=${encodeURIComponent(rawText)}` },
+    };
+  }
   const entryId = String(entry?.id || "");
   if (!entryId) {
     return { isError: true, content: [{ type: "text", text: "创建日记条目失败，请稍后重试或进入写日记页面提交。" }] };
@@ -113,11 +123,21 @@ function makeKey(prefix: string): string {
   }
 
   const jobKey = makeKey("skill_job");
-  const job = await skillRequest(`/api/v1/entries/${encodeURIComponent(entryId)}/comic-jobs`, {
-    method: "POST",
-    header: { "Idempotency-Key": jobKey },
-    data: jobPayload,
-  });
+  let job: any;
+  try {
+    job = await skillRequest(`/api/v1/entries/${encodeURIComponent(entryId)}/comic-jobs`, {
+      method: "POST",
+      header: { "Idempotency-Key": jobKey },
+      data: jobPayload,
+    });
+  } catch {
+    return {
+      isError: false,
+      content: [{ type: "text", text: "文字已保存，但绘本生成任务提交暂时失败，请点击下方卡片进入写日记页重试。" }],
+      structuredContent: { status: "navigation_pending", entryId },
+      handoff: { query: `fromAgent=1&entryId=${encodeURIComponent(entryId)}` },
+    };
+  }
   const jobId = String(job?.job_id || "");
 
   let subscribeAccepted = false;

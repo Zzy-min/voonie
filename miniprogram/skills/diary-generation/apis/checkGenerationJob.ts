@@ -15,7 +15,30 @@ const { skillRequest } = require("../../shared/apiClient.js");
   const auth = await ensureSkillAuth();
   if (!auth.ok) return auth.response;
 
-  const job = await skillRequest(`/api/v1/jobs/${encodeURIComponent(jobId)}`);
+  let job: any;
+  try {
+    job = await skillRequest(`/api/v1/jobs/${encodeURIComponent(jobId)}`);
+  } catch (err: any) {
+    const isNotFound = err?.statusCode === 404 || /404/.test(String(err?.message || ""));
+    return {
+      isError: false,
+      content: [
+        {
+          type: "text",
+          text: isNotFound
+            ? "未找到对应的绘本生成任务，可能尚未创建或已过期。可以点击下方卡片进入生成进度页确认。"
+            : "暂时未能查询到生成进度，请稍后再试或点击下方卡片进入进度页查看。",
+        },
+      ],
+      structuredContent: {
+        jobId,
+        status: isNotFound ? "not_found" : "error",
+        title: "查看绘本生成进度",
+        pagePath: `/pages/generation/index?jobId=${encodeURIComponent(jobId)}&fromAgent=1`,
+      },
+      handoff: { query: `jobId=${encodeURIComponent(jobId)}&fromAgent=1` },
+    };
+  }
   const status = String(job?.status || "unknown");
   const progress = typeof job?.progress === "number" ? job.progress : undefined;
   const diaryId = String(job?.diary_id || (status === "succeeded" ? job?.job_id || jobId : ""));

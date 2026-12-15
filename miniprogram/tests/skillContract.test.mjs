@@ -307,4 +307,8 @@ test("pet-companion, character-style, and diary-generation skills integrate clea
   const checkRes = await checkGen({ jobId: "job-77" });
   assert.equal(checkRes.structuredContent.status, "succeeded");
   assert.equal(checkRes.structuredContent.pagePath, "/pages/diary/index?id=diary-99&fromAgent=1");
+
+  const missingCheck = await checkGen({ jobId: "nonexistent_smoke_check" });
+  assert.equal(missingCheck.isError, false);
+  assert.equal(missingCheck.structuredContent.status, "not_found");
 });
