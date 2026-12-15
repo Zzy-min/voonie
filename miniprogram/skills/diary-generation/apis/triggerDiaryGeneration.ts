@@ -8,6 +8,7 @@ const {
   getDefaultStylePreset,
   isDiaryReadyNotifyEnabled,
   resolveMiniProgramState,
+  saveRecoveryDraft,
   skillRequest,
   skillUploadFile,
 } = require("../../shared/apiClient.js");
@@ -62,7 +63,7 @@ function makeKey(prefix: string): string {
 
   // P0-3: 代码层强制校验 confirmed === true，绝不在未获用户明确确认时发起生成
   if (args.confirmed !== true) {
-    const draftQuery = `fromAgent=1${args.date ? `&date=${args.date}` : ""}&text=${encodeURIComponent(rawText)}`;
+    saveRecoveryDraft({ text: rawText, date: args.date || "", imagePath: args.imagePath || "" });
     return {
       isError: false,
       content: [
@@ -73,9 +74,9 @@ function makeKey(prefix: string): string {
       ],
       structuredContent: {
         status: "confirmation_required",
-        pagePath: `/pages/record/index?${draftQuery}`,
+        pagePath: "/pages/record/index?fromAgent=1&recoverDraft=1",
       },
-      handoff: { query: draftQuery },
+      handoff: { query: "fromAgent=1&recoverDraft=1" },
     };
   }
 
@@ -98,11 +99,15 @@ function makeKey(prefix: string): string {
       },
     });
   } catch {
+    saveRecoveryDraft({ text: rawText, date: args.date || "", imagePath: args.imagePath || "" });
     return {
       isError: false,
       content: [{ type: "text", text: "暂时未能提交日记条目，点击下方卡片可进入写日记页手动保存或重试。" }],
-      structuredContent: { status: "navigation_pending" },
-      handoff: { query: `fromAgent=1&text=${encodeURIComponent(rawText)}` },
+      structuredContent: {
+        status: "navigation_pending",
+        pagePath: "/pages/record/index?fromAgent=1&recoverDraft=1",
+      },
+      handoff: { query: "fromAgent=1&recoverDraft=1" },
     };
   }
   const entryId = String(entry?.id || "");
@@ -125,6 +130,7 @@ function makeKey(prefix: string): string {
       }
       referenceIds = [String(refRes.id)];
     } catch {
+      saveRecoveryDraft({ text: rawText, date: args.date || "", imagePath: args.imagePath || "" });
       return {
         isError: false,
         content: [
@@ -133,8 +139,12 @@ function makeKey(prefix: string): string {
             text: "参考图上传失败，未继续提交生成任务，避免丢失你的配图。请点击下方卡片在写日记页重新上传并生成。",
           },
         ],
-        structuredContent: { status: "reference_upload_failed", entryId },
-        handoff: { query: `fromAgent=1&text=${encodeURIComponent(rawText)}` },
+        structuredContent: {
+          status: "reference_upload_failed",
+          entryId,
+          pagePath: "/pages/record/index?fromAgent=1&recoverDraft=1",
+        },
+        handoff: { query: `fromAgent=1&entryId=${encodeURIComponent(entryId)}&recoverDraft=1` },
       };
     }
   }
@@ -170,11 +180,16 @@ function makeKey(prefix: string): string {
       data: jobPayload,
     });
   } catch {
+    saveRecoveryDraft({ text: rawText, date: args.date || "", imagePath: args.imagePath || "" });
     return {
       isError: false,
       content: [{ type: "text", text: "文字已保存，但绘本生成任务提交暂时失败，请点击下方卡片进入写日记页重试。" }],
-      structuredContent: { status: "navigation_pending", entryId },
-      handoff: { query: `fromAgent=1&entryId=${encodeURIComponent(entryId)}` },
+      structuredContent: {
+        status: "navigation_pending",
+        entryId,
+        pagePath: "/pages/record/index?fromAgent=1&recoverDraft=1",
+      },
+      handoff: { query: `fromAgent=1&entryId=${encodeURIComponent(entryId)}&recoverDraft=1` },
     };
   }
   const jobId = String(job?.job_id || "");

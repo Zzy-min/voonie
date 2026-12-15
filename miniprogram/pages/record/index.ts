@@ -36,6 +36,25 @@ const INSPIRATIONS = [
 
 const { parseHandoff } = require("../../utils/agent-handoff");
 
+const DEFAULT_STYLE_STORAGE_KEY = "voling_default_style_preset";
+const RECOVERY_DRAFT_STORAGE_KEY = "voling_pending_agent_recovery_draft";
+const STYLE_LABEL_MAP: Record<"chibi_manga" | "warm_watercolor" | "anime_cel" | "retro_comic", string> = {
+  chibi_manga: "经典手绘",
+  warm_watercolor: "治愈水彩",
+  anime_cel: "暖光插画",
+  retro_comic: "复古手帐",
+};
+
+function readDefaultStylePreset(): "chibi_manga" | "warm_watercolor" | "anime_cel" | "retro_comic" {
+  try {
+    const stored = wx.getStorageSync(DEFAULT_STYLE_STORAGE_KEY);
+    if (typeof stored === "string" && stored in STYLE_LABEL_MAP) {
+      return stored as "chibi_manga" | "warm_watercolor" | "anime_cel" | "retro_comic";
+    }
+  } catch {}
+  return "warm_watercolor";
+}
+
 Page({
   ...homeShareHandlers,
   data: {
@@ -94,11 +113,14 @@ Page({
     const nav = getNavInfo();
     const targetEntryDate = wx.getStorageSync("voling_record_date") || "";
     wx.removeStorageSync("voling_record_date");
+    const defaultStyle = readDefaultStylePreset();
     this.setData({
       statusBarHeight: nav.statusBarHeight,
       navBarHeight: nav.navBarHeight,
       navRightPadding: nav.navRightPadding,
       targetEntryDate,
+      stylePreset: defaultStyle,
+      styleLabel: STYLE_LABEL_MAP[defaultStyle],
     });
 
     this.setupRecorder();
@@ -129,9 +151,34 @@ Page({
   consumeAgentHandoff() {
     const state = getApp<any>().globalData.agentHandoffState;
     const id = typeof this.getPageId === "function" ? this.getPageId() : undefined;
-    const target = state?.take(id, "pages/record/index") || this.agentDraftQuery;
+    const rawTarget = state?.take(id, "pages/record/index") || this.agentDraftQuery;
     this.agentDraftQuery = null;
-    if (!target) return;
+    if (!rawTarget) return;
+    let target = rawTarget;
+    if (rawTarget.recoverDraft) {
+      try {
+        const stored = wx.getStorageSync(RECOVERY_DRAFT_STORAGE_KEY);
+        wx.removeStorageSync(RECOVERY_DRAFT_STORAGE_KEY);
+        if (stored && typeof stored === "object" && !Array.isArray(stored)) {
+          const fresh = typeof stored.updatedAt !== "number" || Date.now() - stored.updatedAt <= 15 * 60 * 1000;
+          if (fresh) {
+            const recoveredQuery: Record<string, string> = { fromAgent: "1" };
+            if (typeof stored.date === "string" && stored.date) recoveredQuery.date = stored.date;
+            if (typeof stored.text === "string" && stored.text.trim()) recoveredQuery.text = stored.text;
+            if (typeof stored.imagePath === "string" && stored.imagePath.trim()) recoveredQuery.imagePath = stored.imagePath;
+            const validated = parseHandoff({ path: "/pages/record/index", query: recoveredQuery });
+            if (validated) {
+              target = {
+                ...rawTarget,
+                date: validated.date || rawTarget.date,
+                text: validated.text !== undefined ? validated.text : rawTarget.text,
+                imagePath: validated.imagePath || rawTarget.imagePath,
+              };
+            }
+          }
+        }
+      } catch {}
+    }
     const owner = diaryDraftKey();
     const apply = () => {
       if (owner !== diaryDraftKey() || this.data.isRecording || this.data.isUploading || this.data.textSubmitting) return;
@@ -867,14 +914,17 @@ Page({
       wx.showToast({ title: "部分参考图已失效，请更换；文字仍保留", icon: "none" });
     }
     if (draft && ["text-draft", "transcribed", "generating"].includes(draft.status) && draft.text) {
+      const preset = (draft.stylePreset && draft.stylePreset in STYLE_LABEL_MAP
+        ? draft.stylePreset
+        : readDefaultStylePreset()) as keyof typeof STYLE_LABEL_MAP;
       this.setData({
         draftText: draft.text,
         rawTranscript: draft.rawTranscript || "",
         showOriginal: false,
         transcribedEntryId: draft.status === "transcribed" ? (draft.entryId || "") : "",
         references,
-        stylePreset: draft.stylePreset || this.data.stylePreset,
-        styleLabel: ({ chibi_manga: "经典手绘", warm_watercolor: "治愈水彩", anime_cel: "暖光插画", retro_comic: "复古手帐" } as Record<string, string>)[draft.stylePreset] || "治愈水彩",
+        stylePreset: preset,
+        styleLabel: STYLE_LABEL_MAP[preset],
         aspectRatio: draft.aspectRatio || "4:3",
       });
       if (this.data.polishStatus !== "running") {
@@ -887,6 +937,10 @@ Page({
         if (valid && proposal.text !== draft.text) this.onAcceptPolish();
       }
       return;
+    }
+    const defaultStyle = readDefaultStylePreset();
+    if (this.data.stylePreset !== defaultStyle || this.data.styleLabel !== STYLE_LABEL_MAP[defaultStyle]) {
+      this.setData({ stylePreset: defaultStyle, styleLabel: STYLE_LABEL_MAP[defaultStyle] });
     }
     if (!draft || !draft.audioPath || !draft.localId || draft.status === "generating") return;
     this.setData({ tempAudioPath: draft.audioPath, draftLocalId: draft.localId, uploadFailed: true });
@@ -1034,7 +1088,11 @@ Page({
     const labels = ["经典手绘", "治愈水彩", "暖光插画", "复古手帐"];
     wx.showActionSheet({
       itemList: labels,
-      success: ({ tapIndex }) => this.setData({ stylePreset: values[tapIndex], styleLabel: labels[tapIndex] }),
+      success: ({ tapIndex }) => {
+        const chosen = values[tapIndex];
+        this.setData({ stylePreset: chosen, styleLabel: labels[tapIndex] });
+        try { wx.setStorageSync(DEFAULT_STYLE_STORAGE_KEY, chosen); } catch {}
+      },
     });
   },
 

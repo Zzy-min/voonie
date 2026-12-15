@@ -63,7 +63,7 @@ function parseHandoff(event) {
   if (query === undefined) query = {};
   const route = event.path.replace(/^\//, '');
   const keys = route === RECORD
-    ? ['date', 'fromAgent', 'text', 'imagePath']
+    ? ['date', 'fromAgent', 'text', 'imagePath', 'recoverDraft']
     : route === AUTH
       ? ['date', 'fromAgent', 'returnPage']
       : route === CALENDAR
@@ -71,7 +71,7 @@ function parseHandoff(event) {
         : route === DIARY
           ? ['id', 'fromAgent']
           : route === GENERATION
-            ? ['jobId', 'entryId', 'fromAgent']
+            ? ['jobId', 'entryId', 'fromAgent', 'recoverDraft']
             : ['fromAgent'];
   if (!query || typeof query !== 'object' || Array.isArray(query) || Object.keys(query).some(k => !keys.includes(k))) return null;
   query = Object.assign(Object.create(null), query);
@@ -82,6 +82,7 @@ function parseHandoff(event) {
   if (query.jobId !== undefined && (typeof query.jobId !== 'string' || !SAFE_ID_RE.test(query.jobId))) return null;
   if (query.entryId !== undefined && (typeof query.entryId !== 'string' || !SAFE_ID_RE.test(query.entryId))) return null;
   if (query.fromAgent !== undefined && query.fromAgent !== '1') return null;
+  if (query.recoverDraft !== undefined && query.recoverDraft !== '1') return null;
   const date = query.date;
   if (date !== undefined) {
     if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
@@ -104,6 +105,7 @@ function parseHandoff(event) {
     query.returnPage ? 'returnPage=bookshelf' : '',
     query.text !== undefined ? 'text=' + encodedText : '',
     query.imagePath !== undefined ? 'imagePath=' + encodedImagePath : '',
+    query.recoverDraft ? 'recoverDraft=1' : '',
   ].filter(Boolean).join('&');
   return {
     date,
@@ -114,6 +116,7 @@ function parseHandoff(event) {
     ...(query.imagePath !== undefined ? { imagePath: query.imagePath.trim() } : {}),
     ...(query.returnPage ? { returnPage: query.returnPage } : {}),
     ...(query.fromAgent ? { fromAgent: true } : {}),
+    ...(query.recoverDraft ? { recoverDraft: true } : {}),
     url: '/' + route + (suffix ? '?' + suffix : ''),
   };
 }

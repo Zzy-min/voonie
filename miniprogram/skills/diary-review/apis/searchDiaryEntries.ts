@@ -10,6 +10,14 @@ function isValidDate(value: unknown): value is string {
   return y >= 1900 && y <= 2100 && check.getUTCFullYear() === y && check.getUTCMonth() === m - 1 && check.getUTCDate() === d;
 }
 
+function extractPublicCoverUrl(diary: any): string {
+  const candidate = String(diary?.cover_url || diary?.panels?.[0]?.image_url || "").trim();
+  if (!/^https:\/\//i.test(candidate) || candidate.includes("/api/v1/")) {
+    return "";
+  }
+  return candidate;
+}
+
 function invalid(text = "检索参数无效，请提供有效的关键词、情绪标签或 YYYY-MM-DD 日期范围。") {
   return { isError: true, content: [{ type: "text", text }] };
 }
@@ -78,6 +86,7 @@ function invalid(text = "检索参数无效，请提供有效的关键词、情�
       title: safeTitleInfo.title,
       dateLabel,
       mood: extractMoodLabel(d),
+      coverUrl: extractPublicCoverUrl(d),
       pagePath: `/pages/diary/index?id=${encodeURIComponent(id)}&fromAgent=1`,
     };
   });

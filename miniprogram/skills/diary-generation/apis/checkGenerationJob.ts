@@ -78,6 +78,21 @@ const { skillRequest } = require("../../shared/apiClient.js");
     };
   }
 
+  if (status === "cancelled" || status === "canceled") {
+    return {
+      isError: false,
+      content: [{ type: "text", text: "本次绘本生成任务已取消，你的文字草稿已保留。如需重新生成，可点击下方卡片返回写日记页。" }],
+      structuredContent: {
+        jobId,
+        status: "cancelled",
+        progress: 0,
+        title: "返回写日记页重新生成",
+        pagePath: "/pages/record/index?fromAgent=1",
+      },
+      handoff: { query: `jobId=${encodeURIComponent(jobId)}&fromAgent=1` },
+    };
+  }
+
   return {
     isError: false,
     content: [{ type: "text", text: `Vonnie 正在为你绘制中（状态：${status}${progress !== undefined ? `，进度 ${progress}%` : ""}），可以稍后再问我或点卡片查看实时进度。` }],

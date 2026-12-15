@@ -44,11 +44,33 @@ Page({
     });
 
     if (!this.data.jobId) {
+      if (options.recoverDraft === "1") {
+        wx.redirectTo({ url: "/pages/record/index?fromAgent=1&recoverDraft=1" });
+        return;
+      }
       // 无 jobId（异常直达页面）时也不伪造成功，展示可重试错误态
       this.showFailure("缺少生成任务，请重新录制或稍后重试");
       return;
     }
     this.startJobPolling();
+  },
+
+  onShow() {
+    this.consumeAgentHandoff();
+  },
+
+  onReady() {
+    this.consumeAgentHandoff();
+  },
+
+  consumeAgentHandoff() {
+    const state = getApp<any>()?.globalData?.agentHandoffState;
+    const id = typeof this.getPageId === "function" ? this.getPageId() : undefined;
+    const target = state?.take(id, "pages/generation/index");
+    if (target && !target.jobId && target.recoverDraft) {
+      this._pollGen++;
+      wx.redirectTo({ url: "/pages/record/index?fromAgent=1&recoverDraft=1" });
+    }
   },
 
   // 页面被销毁（navigateBack / reLaunch / redirectTo 离开）时置位：终止后台轮询，禁止再 setData / redirectTo。

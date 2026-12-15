@@ -9,7 +9,9 @@ const { STYLE_PRESETS, setDefaultStylePreset } = require("../../shared/apiClient
     return { isError: true, content: [{ type: "text", text: "参数无效；请指定画风预设。" }] };
   }
   const raw = typeof args.stylePreset === "string" ? args.stylePreset.trim() : "";
-  const matched = STYLE_PRESETS.find((s: any) => s.id === raw || s.label === raw);
+  const matched = STYLE_PRESETS.find(
+    (s: any) => s.id === raw || s.label === raw || (Array.isArray(s.aliases) && s.aliases.includes(raw)),
+  );
   if (!matched) {
     return {
       isError: true,

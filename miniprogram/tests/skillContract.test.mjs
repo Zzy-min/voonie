@@ -411,3 +411,94 @@ test("pet-companion and character-style enforce unified auth, return avatars, an
   assert.equal(styleRes.structuredContent.activeStylePreset, "retro_comic");
   assert.equal(env.storage.get("voling_default_style_preset"), "retro_comic");
 });
+
+test("audit-2 fixes: zero-prose-leak recovery handoff, cancelled job, style sync, coverUrl, AGENTS.md", async () => {
+  const { parseHandoff } = require(path.join(root, "utils/agent-handoff.js"));
+
+  // 1. Unconfirmed generation never leaks private text in pagePath or handoff.query
+  const unconfEnv = createWxEnv({ requests: [] });
+  const trigger1 = loadSkillApi(path.join(root, "skills/diary-generation"), "apis/triggerDiaryGeneration.ts", unconfEnv.wx);
+  const unconfRes = await trigger1({ text: "synthetic secret diary line", date: "2026-12-15", confirmed: false });
+  assert.equal(unconfRes.structuredContent.status, "confirmation_required");
+  const unconfJson = JSON.stringify(unconfRes);
+  assert.equal(unconfJson.includes("synthetic"), false);
+  assert.equal(unconfJson.includes("secret"), false);
+  const savedUnconf = unconfEnv.storage.get("voling_pending_agent_recovery_draft");
+  assert.equal(savedUnconf.text, "synthetic secret diary line");
+  assert.equal(savedUnconf.date, "2026-12-15");
+  const genParsed1 = parseHandoff({ path: "/pages/generation/index", query: unconfRes.handoff.query });
+  assert.ok(genParsed1 && genParsed1.recoverDraft === true && genParsed1.fromAgent === true);
+  const recParsed1 = parseHandoff({ path: "/pages/record/index", query: unconfRes.structuredContent.pagePath.split("?")[1] });
+  assert.ok(recParsed1 && recParsed1.recoverDraft === true && recParsed1.fromAgent === true);
+
+  // 2. Reference upload failure saves recovery draft, leaks zero prose, and parses cleanly on /pages/generation/index
+  const failUploadEnv = createWxEnv({
+    requests: [
+      { match: (o) => o.url.endsWith("/api/v1/entries/text"), reply: () => ({ statusCode: 201, data: { id: "entry-99" } }) },
+    ],
+    uploadFails: true,
+  });
+  const trigger2 = loadSkillApi(path.join(root, "skills/diary-generation"), "apis/triggerDiaryGeneration.ts", failUploadEnv.wx);
+  const failRes = await trigger2({ text: "synthetic secret with photo", imagePath: "wxfile://ref1.jpg", confirmed: true });
+  assert.equal(failRes.structuredContent.status, "reference_upload_failed");
+  const failJson = JSON.stringify(failRes);
+  assert.equal(failJson.includes("synthetic"), false);
+  assert.equal(failJson.includes("secret"), false);
+  const savedFail = failUploadEnv.storage.get("voling_pending_agent_recovery_draft");
+  assert.equal(savedFail.text, "synthetic secret with photo");
+  assert.equal(savedFail.imagePath, "wxfile://ref1.jpg");
+  const genParsed2 = parseHandoff({ path: "/pages/generation/index", query: failRes.handoff.query });
+  assert.ok(genParsed2 && genParsed2.recoverDraft === true && genParsed2.entryId === "entry-99");
+
+  // 3. Cancelled job is handled explicitly
+  const cancelEnv = createWxEnv({
+    requests: [
+      { match: (o) => o.url.endsWith("/api/v1/jobs/job-cancelled"), reply: () => ({ statusCode: 200, data: { job_id: "job-cancelled", status: "cancelled", progress: 0 } }) },
+    ],
+  });
+  const checkGen = loadSkillApi(path.join(root, "skills/diary-generation"), "apis/checkGenerationJob.ts", cancelEnv.wx);
+  const cancelRes = await checkGen({ jobId: "job-cancelled" });
+  assert.equal(cancelRes.structuredContent.status, "cancelled");
+  assert.match(cancelRes.content[0].text, /已取消/);
+  assert.equal(cancelRes.content[0].text.includes("正在为你绘制中"), false);
+
+  // 4. setDefaultStyle accepts pages/record alias ("经典手绘") and pages/record + pages/generation wire storage/redirect
+  const styleEnv = createWxEnv();
+  const setStyle = loadSkillApi(path.join(root, "skills/character-style"), "apis/setDefaultStyle.ts", styleEnv.wx);
+  const aliasRes = await setStyle({ stylePreset: "经典手绘" });
+  assert.equal(aliasRes.structuredContent.activeStylePreset, "chibi_manga");
+  assert.equal(styleEnv.storage.get("voling_default_style_preset"), "chibi_manga");
+
+  const recordSrc = fs.readFileSync(path.join(root, "pages/record/index.ts"), "utf8");
+  assert.match(recordSrc, /voling_default_style_preset/);
+  assert.match(recordSrc, /voling_pending_agent_recovery_draft/);
+  assert.match(recordSrc, /setStorageSync\(DEFAULT_STYLE_STORAGE_KEY/);
+
+  const genSrc = fs.readFileSync(path.join(root, "pages/generation/index.ts"), "utf8");
+  assert.match(genSrc, /options\.recoverDraft === "1"/);
+  assert.match(genSrc, /\/pages\/record\/index\?fromAgent=1&recoverDraft=1/);
+
+  // 5. searchDiaryEntries emits coverUrl only for public non-/api/v1/ https URLs
+  const searchEnv = createWxEnv({
+    requests: [
+      {
+        match: (o) => o.url.endsWith("/api/v1/diaries"),
+        reply: () => ({
+          statusCode: 200,
+          data: [
+            { job_id: "d-auth", title: "鉴权封面", entry_date: "2026-12-15T12:00:00+08:00", panels: [{ image_url: "https://vonnie.xyz/api/v1/media/p1.jpg" }] },
+            { job_id: "d-pub", title: "公开封面", entry_date: "2026-12-15T12:00:00+08:00", panels: [{ image_url: "https://cdn.example.com/cover.jpg" }] },
+          ],
+        }),
+      },
+    ],
+  });
+  const search = loadSkillApi(path.join(root, "skills/diary-review"), "apis/searchDiaryEntries.ts", searchEnv.wx);
+  const searchRes = await search({});
+  assert.equal(searchRes.structuredContent.items[0].coverUrl, "");
+  assert.equal(searchRes.structuredContent.items[1].coverUrl, "https://cdn.example.com/cover.jpg");
+
+  // 6. AGENTS.md lists setDefaultStyle
+  const agentsMd = fs.readFileSync(path.join(root, "skills/AGENTS.md"), "utf8");
+  assert.match(agentsMd, /setDefaultStyle/);
+});

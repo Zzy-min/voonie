@@ -8,6 +8,7 @@ const REFRESH_TOKEN_KEY = "voonie_refresh_token";
 const DEVICE_KEY = "voonie_device_id";
 const ACTIVE_CHARACTER_KEY = "voling_active_character_id";
 const DEFAULT_STYLE_KEY = "voling_default_style_preset";
+const RECOVERY_DRAFT_KEY = "voling_pending_agent_recovery_draft";
 const DIARY_NOTIFY_PREF_KEY = "voling_diary_notify_enabled";
 const DIARY_READY_SUBSCRIBE_TMPL_ID = "yiKuT3wuhrHE9XNL9-dC_c4FBmQZIQG0mp-9cgqNaRk";
 
@@ -19,10 +20,10 @@ const OFFICIAL_CHARACTERS = [
 ];
 
 const STYLE_PRESETS = [
-  { id: "warm_watercolor", label: "治愈水彩" },
-  { id: "chibi_manga", label: "软萌 Q 版" },
-  { id: "anime_cel", label: "日系手绘" },
-  { id: "retro_comic", label: "复古手帐" },
+  { id: "warm_watercolor", label: "治愈水彩", aliases: ["治愈水彩"] },
+  { id: "chibi_manga", label: "软萌 Q 版", aliases: ["软萌 Q 版", "经典手绘"] },
+  { id: "anime_cel", label: "日系手绘", aliases: ["日系手绘", "暖光插画"] },
+  { id: "retro_comic", label: "复古手帐", aliases: ["复古手帐"] },
 ];
 
 function getWx(): any {
@@ -129,6 +130,17 @@ function getDefaultStylePreset(): string {
 function setDefaultStylePreset(style: string): void {
   try {
     getWx()?.setStorageSync?.(DEFAULT_STYLE_KEY, style);
+  } catch {}
+}
+
+function saveRecoveryDraft(draft: { text: string; date?: string; imagePath?: string }): void {
+  try {
+    getWx()?.setStorageSync?.(RECOVERY_DRAFT_KEY, {
+      text: draft.text,
+      date: draft.date || "",
+      imagePath: draft.imagePath || "",
+      updatedAt: Date.now(),
+    });
   } catch {}
 }
 
@@ -290,6 +302,7 @@ function skillUploadFile(
   REFRESH_TOKEN_KEY,
   ACTIVE_CHARACTER_KEY,
   DEFAULT_STYLE_KEY,
+  RECOVERY_DRAFT_KEY,
   DIARY_NOTIFY_PREF_KEY,
   DIARY_READY_SUBSCRIBE_TMPL_ID,
   OFFICIAL_CHARACTERS,
@@ -305,6 +318,7 @@ function skillUploadFile(
   setActiveCharacterId,
   getDefaultStylePreset,
   setDefaultStylePreset,
+  saveRecoveryDraft,
   toLocalDateKey,
   extractMoodLabel,
   extractSafeDiaryTitle,

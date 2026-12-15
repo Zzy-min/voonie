@@ -98,6 +98,10 @@
                 "title": { "type": "string" },
                 "dateLabel": { "type": "string" },
                 "mood": { "type": "string" },
+                "coverUrl": {
+                  "type": "string",
+                  "description": "公开可访问的绘本封面图链接（鉴权受保护图片或纯文字日记时为空）"
+                },
                 "pagePath": {
                   "type": "string",
                   "format": "page-link",
