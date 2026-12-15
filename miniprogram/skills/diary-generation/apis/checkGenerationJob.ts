@@ -1,4 +1,5 @@
-// skills/diary-generation/apis/checkGenerationJob.ts — 查询绘本生成进度并在完成后直达阅读页蓝链
+// skills/diary-generation/apis/checkGenerationJob.ts — 查询绘本生成进度并在 done 时返回阅读页蓝链
+export {};
 const { ensureSkillAuth } = require("../../shared/authMiddleware.js");
 const { skillRequest } = require("../../shared/apiClient.js");
 
@@ -39,11 +40,14 @@ const { skillRequest } = require("../../shared/apiClient.js");
       handoff: { query: `jobId=${encodeURIComponent(jobId)}&fromAgent=1` },
     };
   }
-  const status = String(job?.status || "unknown");
-  const progress = typeof job?.progress === "number" ? job.progress : undefined;
-  const diaryId = String(job?.diary_id || (status === "succeeded" ? job?.job_id || jobId : ""));
 
-  if (status === "succeeded" && diaryId) {
+  const status = String(job?.status || "unknown");
+  const isDone = status === "done" || status === "succeeded";
+  const rawProgress = typeof job?.progress === "number" ? job.progress : undefined;
+  const progress = rawProgress === undefined ? undefined : (rawProgress <= 1 ? Math.round(rawProgress * 100) : Math.round(rawProgress));
+  const diaryId = String(job?.result?.job_id || job?.result?.task_id || job?.diary_id || (isDone ? job?.job_id || jobId : ""));
+
+  if (isDone && diaryId) {
     const title = "打开刚生成的日记绘本";
     const pagePath = `/pages/diary/index?id=${encodeURIComponent(diaryId)}&fromAgent=1`;
     return {

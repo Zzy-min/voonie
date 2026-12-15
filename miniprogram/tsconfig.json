@@ -9,5 +9,5 @@
     "strict": true,
     "forceConsistentCasingInFileNames": true
   },
-  "include": ["app.ts", "components/**/*.ts", "custom-tab-bar/**/*.ts", "pages/**/*.ts", "utils/**/*.ts"]
+  "include": ["app.ts", "components/**/*.ts", "custom-tab-bar/**/*.ts", "pages/**/*.ts", "utils/**/*.ts", "skills/**/*.ts"]
 }

@@ -1,3 +1,4 @@
+export {};
 const { createAuthMiddleware } = require("../shared/authMiddleware.js");
 const { attachAgentReplyObserver } = require("../shared/observability.js");
 

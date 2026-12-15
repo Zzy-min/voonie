@@ -1,4 +1,5 @@
-// skills/character-style/apis/setDefaultCharacter.ts — 切换默认日记主角（写入 voling_active_character_id）
+// skills/character-style/apis/setDefaultCharacter.ts — 切换默认日记主角（统一执行鉴权后写入 voling_active_character_id）
+export {};
 const { ensureSkillAuth } = require("../../shared/authMiddleware.js");
 const {
   OFFICIAL_CHARACTERS,
@@ -17,6 +18,9 @@ const {
     return { isError: true, content: [{ type: "text", text: "角色标识无效。" }] };
   }
 
+  const auth = await ensureSkillAuth();
+  if (!auth.ok) return auth.response;
+
   const official = OFFICIAL_CHARACTERS.find(
     (c: any) => c.id === raw || c.shortId === raw || c.name === raw,
   );
@@ -29,14 +33,12 @@ const {
         status: "updated",
         activeCharacterId: official.id,
         name: official.name,
+        avatar: official.avatar || "",
         pagePath: "/pages/characters/index?fromAgent=1",
       },
       handoff: { query: "fromAgent=1" },
     };
   }
-
-  const auth = await ensureSkillAuth();
-  if (!auth.ok) return auth.response;
 
   if (getAccessToken()) {
     try {
@@ -53,6 +55,7 @@ const {
               status: "updated",
               activeCharacterId: normalized,
               name: String(matched.name || "自定义角色"),
+              avatar: String(matched.avatar_url || ""),
               pagePath: "/pages/characters/index?fromAgent=1",
             },
             handoff: { query: "fromAgent=1" },

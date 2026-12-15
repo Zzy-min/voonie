@@ -1,4 +1,5 @@
 // skills/shared/observability.ts — 小微回复事件回流与脱敏可观测性
+export {};
 
 function attachAgentReplyObserver(skill: any, skillName: string): void {
   if (!skill || typeof skill.onAgentReply !== "function") return;

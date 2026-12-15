@@ -1,6 +1,7 @@
 // Atomic APIs only return safe page entries; they never call backend models.
-module.exports = function navigation(path, options = {}) {
-  return async function(args = {}) {
+export {};
+module.exports = function navigation(path: string, options: { draft?: boolean; date?: boolean } = {}) {
+  return async function(args: Record<string, any> = {}) {
     const allowed = options.draft ? ['text', 'date'] : options.date ? ['date'] : [];
     if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(k=>!allowed.includes(k))) return invalid();
     const date = args.date;

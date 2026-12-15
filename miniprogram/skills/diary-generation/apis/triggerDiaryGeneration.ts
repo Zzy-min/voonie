@@ -1,9 +1,11 @@
-// skills/diary-generation/apis/triggerDiaryGeneration.ts — 发起日记绘本异步生成并拉起订阅消息授权
+// skills/diary-generation/apis/triggerDiaryGeneration.ts — 强确认护栏 + 时区偏移日期 + fail-closed 参考图上传 + 真实订阅校验
+export {};
 const { ensureSkillAuth } = require("../../shared/authMiddleware.js");
 const {
   DIARY_READY_SUBSCRIBE_TMPL_ID,
   OFFICIAL_CHARACTERS,
   getActiveCharacterId,
+  getDefaultStylePreset,
   isDiaryReadyNotifyEnabled,
   resolveMiniProgramState,
   skillRequest,
@@ -58,11 +60,31 @@ function makeKey(prefix: string): string {
     return { isError: true, content: [{ type: "text", text: "参考图路径无效。" }] };
   }
 
+  // P0-3: 代码层强制校验 confirmed === true，绝不在未获用户明确确认时发起生成
+  if (args.confirmed !== true) {
+    const draftQuery = `fromAgent=1${args.date ? `&date=${args.date}` : ""}&text=${encodeURIComponent(rawText)}`;
+    return {
+      isError: false,
+      content: [
+        {
+          type: "text",
+          text: "生成绘本会发起生图任务，请先明确确认是否立即生成；也可以点击下方卡片先在记录页核对文字、画风与参考图。",
+        },
+      ],
+      structuredContent: {
+        status: "confirmation_required",
+        pagePath: `/pages/record/index?${draftQuery}`,
+      },
+      handoff: { query: draftQuery },
+    };
+  }
+
   const auth = await ensureSkillAuth();
   if (!auth.ok) return auth.response;
 
+  // P0-2: 后端 TextEntryCreate.entry_date 要求带 UTC 时区偏移的完整 ISO 时间
+  const entryDateIso = args.date ? `${args.date}T12:00:00+08:00` : new Date().toISOString();
   const entryKey = makeKey("skill_entry");
-  const entryDate = args.date || new Date().toISOString().slice(0, 10);
   let entry: any;
   try {
     entry = await skillRequest("/api/v1/entries/text", {
@@ -71,7 +93,7 @@ function makeKey(prefix: string): string {
       data: {
         local_id: entryKey,
         text: rawText,
-        entry_date: entryDate,
+        entry_date: entryDateIso,
         timezone: "Asia/Shanghai",
       },
     });
@@ -88,21 +110,38 @@ function makeKey(prefix: string): string {
     return { isError: true, content: [{ type: "text", text: "创建日记条目失败，请稍后重试或进入写日记页面提交。" }] };
   }
 
+  // P1-3: 参考图字段名 image_file / reference_type，且失败时 fail-closed 终止生图
   let referenceIds: string[] | undefined;
   if (args.imagePath) {
     try {
       const refRes = await skillUploadFile(
         `/api/v1/entries/${encodeURIComponent(entryId)}/references`,
         String(args.imagePath).trim(),
-        "file",
-        { ref_type: "combined", include_in_content: "true" },
+        "image_file",
+        { reference_type: "combined", include_in_content: "true", paragraph_anchor: "" },
       );
-      if (refRes?.id) referenceIds = [String(refRes.id)];
-    } catch {}
+      if (!refRes || !refRes.id) {
+        throw new Error("missing_reference_id");
+      }
+      referenceIds = [String(refRes.id)];
+    } catch {
+      return {
+        isError: false,
+        content: [
+          {
+            type: "text",
+            text: "参考图上传失败，未继续提交生成任务，避免丢失你的配图。请点击下方卡片在写日记页重新上传并生成。",
+          },
+        ],
+        structuredContent: { status: "reference_upload_failed", entryId },
+        handoff: { query: `fromAgent=1&text=${encodeURIComponent(rawText)}` },
+      };
+    }
   }
 
   const activeCharId = getActiveCharacterId();
   const official = OFFICIAL_CHARACTERS.find((c: any) => c.id === activeCharId);
+  const chosenStyle = args.stylePreset || getDefaultStylePreset();
   const miniprogramState = resolveMiniProgramState();
   const notifyEnabled = isDiaryReadyNotifyEnabled();
 
@@ -111,12 +150,12 @@ function makeKey(prefix: string): string {
     notify_on_complete: notifyEnabled,
     miniprogram_state: miniprogramState,
   };
-  if (args.stylePreset) jobPayload.style_preset_override = args.stylePreset;
+  if (chosenStyle) jobPayload.style_preset_override = chosenStyle;
   if (referenceIds) jobPayload.reference_ids = referenceIds;
   if (official) {
     jobPayload.character = {
       character_name: official.name,
-      style_preset: args.stylePreset || official.stylePreset,
+      style_preset: chosenStyle || official.stylePreset,
     };
   } else if (activeCharId) {
     jobPayload.character_id = activeCharId;
@@ -140,6 +179,7 @@ function makeKey(prefix: string): string {
   }
   const jobId = String(job?.job_id || "");
 
+  // P1-5: 微信授权 accept 后仍需校验后端 /subscribe 返回 subscribed === true
   let subscribeAccepted = false;
   const w = typeof wx !== "undefined" ? (wx as any) : undefined;
   if (jobId && notifyEnabled && DIARY_READY_SUBSCRIBE_TMPL_ID && w && typeof w.requestSubscribeMessage === "function") {
@@ -152,16 +192,18 @@ function makeKey(prefix: string): string {
         });
       });
       if (subRes[DIARY_READY_SUBSCRIBE_TMPL_ID] === "accept") {
-        subscribeAccepted = true;
-        await skillRequest(`/api/v1/jobs/${encodeURIComponent(jobId)}/subscribe`, {
+        const subApiRes = await skillRequest(`/api/v1/jobs/${encodeURIComponent(jobId)}/subscribe`, {
           method: "POST",
           data: {
             template_id: DIARY_READY_SUBSCRIBE_TMPL_ID,
             miniprogram_state: miniprogramState,
           },
-        }).catch(() => {});
+        }).catch(() => null);
+        subscribeAccepted = Boolean(subApiRes && subApiRes.subscribed === true);
       }
-    } catch {}
+    } catch {
+      subscribeAccepted = false;
+    }
   }
 
   const pagePath = `/pages/generation/index?jobId=${encodeURIComponent(jobId)}&entryId=${encodeURIComponent(entryId)}&fromAgent=1`;

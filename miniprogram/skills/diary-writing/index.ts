@@ -1,3 +1,4 @@
+export {};
 const { attachAgentReplyObserver } = require("../shared/observability.js");
 
 const skill = wx.modelContext.createSkill("skills/diary-writing");

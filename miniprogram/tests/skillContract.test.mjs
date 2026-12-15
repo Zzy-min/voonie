@@ -43,6 +43,7 @@ function compileSkillFile(filePath, customRequire, wxMock = {}) {
     Error,
     Promise,
     JSON,
+    Intl,
     encodeURIComponent,
     decodeURIComponent,
   });
@@ -65,8 +66,16 @@ function loadSkillApi(skillDir, relApiFile, wxMock = {}) {
   return loadResolved(path.resolve(skillDir, relApiFile));
 }
 
-function createWxEnv({ token = "tok-1", requests = [], uploads = [], storageInit = {}, subscribeAccept = true, privacyAuthorized = true } = {}) {
-  const storage = new Map(Object.entries({ voonie_access_token: token, ...storageInit }));
+function createWxEnv({
+  token = "tok-1",
+  requests = [],
+  uploads = [],
+  uploadFails = false,
+  storageInit = {},
+  subscribeAccept = true,
+  privacyAuthorized = true,
+} = {}) {
+  const storage = new Map(Object.entries({ ...(token ? { voonie_access_token: token } : {}), ...storageInit }));
   return {
     storage,
     requests,
@@ -91,6 +100,10 @@ function createWxEnv({ token = "tok-1", requests = [], uploads = [], storageInit
       },
       uploadFile: (opts) => {
         uploads.push(opts);
+        if (uploadFails) {
+          opts.success({ statusCode: 500, data: JSON.stringify({ detail: "upload failed" }) });
+          return;
+        }
         opts.success({ statusCode: 201, data: JSON.stringify({ id: "ref-up-1" }) });
       },
     },
@@ -123,7 +136,6 @@ test("all 6 declared skills register every mcp.json API and stay within WeChat b
     assert.ok(Buffer.byteLength(strippedManifest, "utf8") <= 24000, `${skill.name} mcp.json too large`);
 
     const registered = [];
-    const middlewares = [];
     let replyObserver = null;
     const { wx } = createWxEnv();
 
@@ -132,7 +144,10 @@ test("all 6 declared skills register every mcp.json API and stay within WeChat b
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
     }).outputText;
 
+    const indexMod = { exports: {} };
     vm.runInNewContext(indexJs, {
+      module: indexMod,
+      exports: indexMod.exports,
       wx: {
         ...wx,
         modelContext: {
@@ -141,7 +156,6 @@ test("all 6 declared skills register every mcp.json API and stay within WeChat b
             return {
               use(fn) {
                 assert.equal(typeof fn, "function");
-                middlewares.push(fn);
               },
               onAgentReply(fn) {
                 replyObserver = fn;
@@ -191,7 +205,8 @@ test("authMiddleware handles privacy rejection and silent wechat-login", async (
   assert.equal(okEnv.storage.get("voonie_access_token"), "fresh-jwt");
 });
 
-test("diary-review searchDiaryEntries & getMoodSummary return L1 metadata/stats without full_content", async () => {
+test("diary-review masks quick-note prose titles, reads emotion.emotion_label_zh, and buckets Beijing early-morning dates", async () => {
+  const todayUtc = new Date().toISOString().slice(0, 10);
   const env = createWxEnv({
     requests: [
       {
@@ -200,12 +215,28 @@ test("diary-review searchDiaryEntries & getMoodSummary return L1 metadata/stats 
           statusCode: 200,
           data: [
             {
-              id: "d-101",
+              job_id: "job-101",
+              task_id: "job-101",
+              entry_id: "entry-101",
               title: "滕王阁序·口述",
-              mood: "平静",
-              entry_date: new Date().toISOString().slice(0, 10),
-              full_content: "绝密私人正文内容绝不能出现在返回值里",
-              tags: ["古文"],
+              emotion: { emotion_label_zh: "开心", mood_score: 8 },
+              entry_date: `${todayUtc}T04:00:00Z`,
+              timezone: "Asia/Shanghai",
+              raw_transcript: "今天背诵了滕王阁序全文，心情很好。",
+              organized_diary: "绝密绘本正文绝不能泄露",
+              panels: [{ panel_id: 1, image_url: "/panel1.png" }],
+            },
+            {
+              job_id: "note-202",
+              task_id: "note-202",
+              entry_id: "entry-202",
+              title: "秘密短日记完整正文",
+              emotion: { emotion_label_zh: "开心", mood_score: 7 },
+              entry_date: "2026-12-14T16:30:00Z", // 北京时间 2026-12-15 00:30
+              timezone: "Asia/Shanghai",
+              raw_transcript: "秘密短日记完整正文",
+              organized_diary: "秘密短日记完整正文",
+              panels: [],
             },
           ],
         }),
@@ -214,18 +245,27 @@ test("diary-review searchDiaryEntries & getMoodSummary return L1 metadata/stats 
   });
 
   const search = loadSkillApi(path.join(root, "skills/diary-review"), "apis/searchDiaryEntries.ts", env.wx);
-  const res = await search({ keyword: "滕王阁序" });
-  assert.equal(res.isError, false);
-  assert.equal(res.structuredContent.total, 1);
-  assert.equal(res.structuredContent.items[0].pagePath, "/pages/diary/index?id=d-101&fromAgent=1");
-  assert.equal(JSON.stringify(res).includes("绝密私人正文"), false);
+  const happyRes = await search({ mood: "开心" });
+  assert.equal(happyRes.isError, false);
+  assert.equal(happyRes.structuredContent.total, 2);
+  assert.equal(happyRes.structuredContent.items[0].pagePath, "/pages/diary/index?id=job-101&fromAgent=1");
+  assert.equal(happyRes.structuredContent.items[1].title, "手帐记录（2026-12-15）");
+  assert.equal(JSON.stringify(happyRes).includes("秘密短日记完整正文"), false);
+  assert.equal(JSON.stringify(happyRes).includes("绝密绘本正文"), false);
+
+  // Searching by prose of quick note must NOT match or leak
+  const leakProbe = await search({ keyword: "秘密短日记" });
+  assert.equal(leakProbe.structuredContent.total, 0);
+
+  // Beijing early morning 2026-12-14T16:30:00Z should appear on 2026-12-15
+  const beijingRes = await search({ dateFrom: "2026-12-15", dateTo: "2026-12-15" });
+  assert.ok(beijingRes.structuredContent.items.some((i) => i.diaryId === "note-202"));
 
   const summary = loadSkillApi(path.join(root, "skills/diary-review"), "apis/getMoodSummary.ts", env.wx);
   const sumRes = await summary({ days: 7 });
   assert.equal(sumRes.isError, false);
-  assert.equal(sumRes.structuredContent.entryCount, 1);
-  assert.equal(sumRes.structuredContent.dominantMood, "平静");
-  assert.equal(JSON.stringify(sumRes).includes("绝密私人正文"), false);
+  assert.equal(sumRes.structuredContent.dominantMood, "开心");
+  assert.equal(JSON.stringify(sumRes).includes("秘密短日记完整正文"), false);
 });
 
 test("diary-writing prepareDiaryDraft supports context.query passthrough + imagePath and handoff validation", async () => {
@@ -245,8 +285,92 @@ test("diary-writing prepareDiaryDraft supports context.query passthrough + image
   assert.equal(handoff.parseHandoff({ path: "/pages/generation/index", query: "jobId=j1&entryId=e1&fromAgent=1" })?.jobId, "j1");
 });
 
-test("pet-companion, character-style, and diary-generation skills integrate cleanly with v1 endpoints", async () => {
-  const posted = [];
+test("diary-generation enforces confirmed===true, sends UTC-offset entry_date, fails closed on image upload, checks subscribed===true, and recognizes status==='done'", async () => {
+  let capturedEntryBody = null;
+  let comicJobCalls = 0;
+  let subscribeResult = { job_id: "job-77", subscribed: false };
+
+  const makeRequests = () => [
+    {
+      match: (o) => o.url.endsWith("/api/v1/entries/text"),
+      reply: (o) => {
+        capturedEntryBody = o.data;
+        return { statusCode: 201, data: { id: "entry-88" } };
+      },
+    },
+    {
+      match: (o) => o.url.endsWith("/api/v1/entries/entry-88/comic-jobs"),
+      reply: () => {
+        comicJobCalls += 1;
+        return { statusCode: 202, data: { job_id: "job-77", status: "queued" } };
+      },
+    },
+    {
+      match: (o) => o.url.endsWith("/api/v1/jobs/job-77/subscribe"),
+      reply: () => ({ statusCode: 200, data: subscribeResult }),
+    },
+    {
+      match: (o) => o.url.endsWith("/api/v1/jobs/job-77"),
+      reply: () => ({ statusCode: 200, data: { job_id: "job-77", status: "done", progress: 1.0, result: { job_id: "job-77" } } }),
+    },
+    {
+      match: (o) => o.url.endsWith("/api/v1/jobs/job-running"),
+      reply: () => ({ statusCode: 200, data: { job_id: "job-running", status: "running", progress: 0.65 } }),
+    },
+  ];
+
+  // 1. Unconfirmed -> confirmation_required, 0 network calls
+  const unconfirmedEnv = createWxEnv({ requests: makeRequests() });
+  const trigger1 = loadSkillApi(path.join(root, "skills/diary-generation"), "apis/triggerDiaryGeneration.ts", unconfirmedEnv.wx);
+  const unconf = await trigger1({ text: "今天晚霞很美", confirmed: false });
+  assert.equal(unconf.structuredContent.status, "confirmation_required");
+  assert.equal(comicJobCalls, 0);
+
+  // 2. Reference upload fails -> fail closed, 0 comic-jobs calls
+  const failUploadEnv = createWxEnv({ requests: makeRequests(), uploadFails: true });
+  const trigger2 = loadSkillApi(path.join(root, "skills/diary-generation"), "apis/triggerDiaryGeneration.ts", failUploadEnv.wx);
+  const failUploadRes = await trigger2({ text: "今天晚霞很美", imagePath: "wxfile://ref1.jpg", confirmed: true });
+  assert.equal(failUploadRes.structuredContent.status, "reference_upload_failed");
+  assert.equal(comicJobCalls, 0);
+  assert.equal(failUploadEnv.uploads[0].name, "image_file");
+  assert.equal(failUploadEnv.uploads[0].formData.reference_type, "combined");
+
+  // 3. Confirmed + backend subscribed=false -> subscribeAccepted=false; UTC-offset entry_date verified
+  const okEnv = createWxEnv({ requests: makeRequests() });
+  const trigger3 = loadSkillApi(path.join(root, "skills/diary-generation"), "apis/triggerDiaryGeneration.ts", okEnv.wx);
+  const okRes = await trigger3({ text: "傍晚散步看到了很好看的晚霞", date: "2026-12-15", imagePath: "wxfile://ref1.jpg", confirmed: true });
+  assert.equal(okRes.structuredContent.jobId, "job-77");
+  assert.equal(okRes.structuredContent.subscribeAccepted, false);
+  assert.equal(capturedEntryBody.entry_date, "2026-12-15T12:00:00+08:00");
+  assert.equal(comicJobCalls, 1);
+
+  // 4. Backend subscribed=true -> subscribeAccepted=true
+  subscribeResult = { job_id: "job-77", subscribed: true };
+  const okRes2 = await trigger3({ text: "再次确认生成绘本", confirmed: true });
+  assert.equal(okRes2.structuredContent.subscribeAccepted, true);
+
+  // 5. checkGenerationJob recognizes status === 'done', normalizes 0..1 progress, handles 404
+  const checkGen = loadSkillApi(path.join(root, "skills/diary-generation"), "apis/checkGenerationJob.ts", okEnv.wx);
+  const doneRes = await checkGen({ jobId: "job-77" });
+  assert.equal(doneRes.structuredContent.status, "done");
+  assert.equal(doneRes.structuredContent.progress, 100);
+  assert.equal(doneRes.structuredContent.pagePath, "/pages/diary/index?id=job-77&fromAgent=1");
+
+  const runRes = await checkGen({ jobId: "job-running" });
+  assert.equal(runRes.structuredContent.progress, 65);
+
+  const missingRes = await checkGen({ jobId: "nonexistent_smoke_check" });
+  assert.equal(missingRes.isError, false);
+  assert.equal(missingRes.structuredContent.status, "not_found");
+});
+
+test("pet-companion and character-style enforce unified auth, return avatars, and persist character/style", async () => {
+  const unauthEnv = createWxEnv({ token: "", privacyAuthorized: false });
+  const unauthSetChar = loadSkillApi(path.join(root, "skills/character-style"), "apis/setDefaultCharacter.ts", unauthEnv.wx);
+  const deniedChar = await unauthSetChar({ characterId: "南乔" });
+  assert.equal(deniedChar.structuredContent.status, "privacy_rejected");
+  assert.equal(unauthEnv.storage.get("voling_active_character_id"), undefined);
+
   const env = createWxEnv({
     requests: [
       {
@@ -259,23 +383,7 @@ test("pet-companion, character-style, and diary-generation skills integrate clea
       },
       {
         match: (o) => o.url.endsWith("/api/v1/characters"),
-        reply: () => ({ statusCode: 200, data: [{ id: "custom-9", name: "小橘", description: "橘色毛衣" }] }),
-      },
-      {
-        match: (o) => o.url.endsWith("/api/v1/entries/text"),
-        reply: (o) => { posted.push(o.url); return { statusCode: 201, data: { id: "entry-88" } }; },
-      },
-      {
-        match: (o) => o.url.endsWith("/api/v1/entries/entry-88/comic-jobs"),
-        reply: (o) => { posted.push(o.url); return { statusCode: 202, data: { job_id: "job-77", status: "queued" } }; },
-      },
-      {
-        match: (o) => o.url.endsWith("/api/v1/jobs/job-77/subscribe"),
-        reply: (o) => { posted.push(o.url); return { statusCode: 200, data: { ok: true } }; },
-      },
-      {
-        match: (o) => o.url.endsWith("/api/v1/jobs/job-77"),
-        reply: () => ({ statusCode: 200, data: { job_id: "job-77", status: "succeeded", diary_id: "diary-99" } }),
+        reply: () => ({ statusCode: 200, data: [{ id: "custom-9", name: "小橘", description: "橘色毛衣", avatar_url: "/char9.jpg" }] }),
       },
     ],
   });
@@ -291,24 +399,15 @@ test("pet-companion, character-style, and diary-generation skills integrate clea
   const listChars = loadSkillApi(path.join(root, "skills/character-style"), "apis/listDiaryCharacters.ts", env.wx);
   const charsRes = await listChars({});
   assert.equal(charsRes.structuredContent.characters.length, 5);
+  assert.ok(charsRes.structuredContent.characters[0].avatar.includes("/assets/images/characters/"));
 
   const setChar = loadSkillApi(path.join(root, "skills/character-style"), "apis/setDefaultCharacter.ts", env.wx);
   const setRes = await setChar({ characterId: "南乔" });
   assert.equal(setRes.structuredContent.activeCharacterId, "official:nan");
   assert.equal(env.storage.get("voling_active_character_id"), "official:nan");
 
-  const triggerGen = loadSkillApi(path.join(root, "skills/diary-generation"), "apis/triggerDiaryGeneration.ts", env.wx);
-  const genRes = await triggerGen({ text: "傍晚散步看到了很好看的晚霞", stylePreset: "warm_watercolor" });
-  assert.equal(genRes.structuredContent.jobId, "job-77");
-  assert.equal(genRes.structuredContent.subscribeAccepted, true);
-  assert.equal(posted.length, 3);
-
-  const checkGen = loadSkillApi(path.join(root, "skills/diary-generation"), "apis/checkGenerationJob.ts", env.wx);
-  const checkRes = await checkGen({ jobId: "job-77" });
-  assert.equal(checkRes.structuredContent.status, "succeeded");
-  assert.equal(checkRes.structuredContent.pagePath, "/pages/diary/index?id=diary-99&fromAgent=1");
-
-  const missingCheck = await checkGen({ jobId: "nonexistent_smoke_check" });
-  assert.equal(missingCheck.isError, false);
-  assert.equal(missingCheck.structuredContent.status, "not_found");
+  const setStyle = loadSkillApi(path.join(root, "skills/character-style"), "apis/setDefaultStyle.ts", env.wx);
+  const styleRes = await setStyle({ stylePreset: "复古手帐" });
+  assert.equal(styleRes.structuredContent.activeStylePreset, "retro_comic");
+  assert.equal(env.storage.get("voling_default_style_preset"), "retro_comic");
 });

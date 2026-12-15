@@ -1,12 +1,7 @@
-// skills/diary-review/apis/getMoodSummary.ts — L1 脱敏情绪统计聚合（绝不暴露日记正文）
+// skills/diary-review/apis/getMoodSummary.ts — L1 脱敏情绪统计聚合（按业务时区与 emotion.emotion_label_zh 统计）
+export {};
 const { ensureSkillAuth } = require("../../shared/authMiddleware.js");
-const { skillRequest } = require("../../shared/apiClient.js");
-
-function toDateKey(raw: any): string {
-  const s = String(raw?.entry_date || raw?.created_at || "").trim();
-  const m = s.match(/^(\d{4}-\d{2}-\d{2})/);
-  return m ? m[1] : "";
-}
+const { skillRequest, toLocalDateKey, extractMoodLabel } = require("../../shared/apiClient.js");
 
 (module as any).exports = async function getMoodSummary(args: Record<string, any> = {}) {
   const allowed = ["days"];
@@ -34,19 +29,19 @@ function toDateKey(raw: any): string {
     };
   }
 
-  const cutoff = new Date(Date.now() - (days - 1) * 86400000);
-  const cutoffKey = cutoff.toISOString().slice(0, 10);
+  const cutoffKey = toLocalDateKey(new Date(Date.now() - (days - 1) * 86400000).toISOString(), "Asia/Shanghai");
   const daySet = new Set<string>();
   const counts = new Map<string, number>();
   let entryCount = 0;
 
   for (const d of diaries) {
     if (!d || typeof d !== "object") continue;
-    const dk = toDateKey(d);
-    if (dk && dk < cutoffKey) continue;
+    const tz = String(d.timezone || "Asia/Shanghai");
+    const dk = toLocalDateKey(d.entry_date || d.created_at || "", tz);
+    if (dk && cutoffKey && dk < cutoffKey) continue;
     entryCount += 1;
     if (dk) daySet.add(dk);
-    const mood = String(d.mood || "平静").trim() || "平静";
+    const mood = extractMoodLabel(d);
     counts.set(mood, (counts.get(mood) || 0) + 1);
   }
 

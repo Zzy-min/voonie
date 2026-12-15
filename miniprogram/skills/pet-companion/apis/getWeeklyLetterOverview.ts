@@ -1,4 +1,5 @@
 // skills/pet-companion/apis/getWeeklyLetterOverview.ts — 本周来信摘要（脱敏指标 + 直达萌宠页蓝链）
+export {};
 const { ensureSkillAuth } = require("../../shared/authMiddleware.js");
 const { skillRequest } = require("../../shared/apiClient.js");
 

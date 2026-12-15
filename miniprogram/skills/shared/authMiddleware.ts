@@ -1,4 +1,5 @@
 // skills/shared/authMiddleware.ts — 统一鉴权与半屏隐私授权中间件
+export {};
 const { getAccessToken, setTokens, skillRequest } = require("./apiClient.js");
 
 function authPendingResponse(message: string, handoffQuery = "fromAgent=1") {

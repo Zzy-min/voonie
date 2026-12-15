@@ -2,7 +2,7 @@
   "apis": [
     {
       "name": "listDiaryCharacters",
-      "description": "查看当前可用的官方日记主角（小夏、阿澈、南乔、木木）、用户自建角色以及绘本画风选项（治愈水彩、软萌 Q 版、日系手绘、复古手帐）。",
+      "description": "查看当前可用的官方日记主角（小夏、阿澈、南乔、木木）、用户自建角色（含头像）以及绘本画风选项（治愈水彩、软萌 Q 版、日系手绘、复古手帐）。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -12,6 +12,7 @@
         "type": "object",
         "properties": {
           "activeCharacterId": { "type": "string" },
+          "activeStylePreset": { "type": "string" },
           "characters": {
             "type": "array",
             "items": {
@@ -19,6 +20,7 @@
               "properties": {
                 "id": { "type": "string" },
                 "name": { "type": "string" },
+                "avatar": { "type": "string" },
                 "tagline": { "type": "string" },
                 "isOfficial": { "type": "boolean" },
                 "active": { "type": "boolean" }
@@ -54,12 +56,42 @@
           "status": { "type": "string" },
           "activeCharacterId": { "type": "string" },
           "name": { "type": "string" },
+          "avatar": { "type": "string" },
           "pagePath": { "type": "string", "format": "page-link" }
         }
       },
       "_meta": {
         "ui": {
           "pagePath": "/pages/characters/index"
+        }
+      }
+    },
+    {
+      "name": "setDefaultStyle",
+      "description": "独立切换默认绘本画风（治愈水彩、软萌 Q 版、日系手绘、复古手帐）。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "stylePreset": {
+            "type": "string",
+            "description": "画风 ID（warm_watercolor/chibi_manga/anime_cel/retro_comic）或中文名称（如 治愈水彩）"
+          }
+        },
+        "required": ["stylePreset"]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string" },
+          "activeStylePreset": { "type": "string" },
+          "label": { "type": "string" },
+          "pagePath": { "type": "string", "format": "page-link" }
+        }
+      },
+      "_meta": {
+        "ui": {
+          "pagePath": "/pages/record/index"
         }
       }
     }

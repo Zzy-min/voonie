@@ -1,18 +1,13 @@
-// skills/diary-review/apis/searchDiaryEntries.ts — L1 日记元数据检索（严禁返回 full_content 正文）
+// skills/diary-review/apis/searchDiaryEntries.ts — L1 日记元数据检索（严禁通过正文派生标题泄露私人内容）
+export {};
 const { ensureSkillAuth } = require("../../shared/authMiddleware.js");
-const { skillRequest } = require("../../shared/apiClient.js");
+const { skillRequest, toLocalDateKey, extractMoodLabel, extractSafeDiaryTitle } = require("../../shared/apiClient.js");
 
 function isValidDate(value: unknown): value is string {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const [y, m, d] = value.split("-").map(Number);
   const check = new Date(Date.UTC(y, m - 1, d));
   return y >= 1900 && y <= 2100 && check.getUTCFullYear() === y && check.getUTCMonth() === m - 1 && check.getUTCDate() === d;
-}
-
-function normalizeDateKey(raw: any): string {
-  const s = String(raw?.entry_date || raw?.created_at || "").trim();
-  const m = s.match(/^(\d{4}-\d{2}-\d{2})/);
-  return m ? m[1] : "";
 }
 
 function invalid(text = "检索参数无效，请提供有效的关键词、情绪标签或 YYYY-MM-DD 日期范围。") {
@@ -53,15 +48,19 @@ function invalid(text = "检索参数无效，请提供有效的关键词、情�
   const kwLower = keyword.toLowerCase();
   const filtered = diaries.filter((d) => {
     if (!d || typeof d !== "object") return false;
-    const dateKey = normalizeDateKey(d);
+    const tz = String(d.timezone || "Asia/Shanghai");
+    const dateKey = toLocalDateKey(d.entry_date || d.created_at || "", tz);
     if (dateFrom && (!dateKey || dateKey < dateFrom)) return false;
     if (dateTo && (!dateKey || dateKey > dateTo)) return false;
-    if (mood && String(d.mood || "").trim() !== mood) return false;
+
+    const itemMood = extractMoodLabel(d);
+    if (mood && itemMood !== mood) return false;
+
     if (kwLower) {
-      const title = String(d.title || "").toLowerCase();
-      const itemMood = String(d.mood || "").toLowerCase();
+      const safeTitleInfo = extractSafeDiaryTitle(d, dateKey);
+      const safeTitle = safeTitleInfo.isDerivedFromProse ? "" : safeTitleInfo.title.toLowerCase();
       const tags = Array.isArray(d.tags) ? d.tags.join(" ").toLowerCase() : "";
-      if (!title.includes(kwLower) && !itemMood.includes(kwLower) && !tags.includes(kwLower)) {
+      if (!safeTitle.includes(kwLower) && !itemMood.toLowerCase().includes(kwLower) && !tags.includes(kwLower)) {
         return false;
       }
     }
@@ -69,13 +68,16 @@ function invalid(text = "检索参数无效，请提供有效的关键词、情�
   });
 
   const items = filtered.slice(0, 15).map((d) => {
-    const id = String(d.id || d.job_id || "");
-    const dateLabel = String(d.date_label || normalizeDateKey(d) || "近期记录");
+    const id = String(d.job_id || d.task_id || d.id || "");
+    const tz = String(d.timezone || "Asia/Shanghai");
+    const dateKey = toLocalDateKey(d.entry_date || d.created_at || "", tz);
+    const dateLabel = String(d.date_label || dateKey || "近期记录");
+    const safeTitleInfo = extractSafeDiaryTitle(d, dateKey);
     return {
       diaryId: id,
-      title: String(d.title || "未命名手帐"),
+      title: safeTitleInfo.title,
       dateLabel,
-      mood: String(d.mood || "平静"),
+      mood: extractMoodLabel(d),
       pagePath: `/pages/diary/index?id=${encodeURIComponent(id)}&fromAgent=1`,
     };
   });

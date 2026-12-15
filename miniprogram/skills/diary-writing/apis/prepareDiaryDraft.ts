@@ -1,4 +1,5 @@
 // skills/diary-writing/apis/prepareDiaryDraft.ts — 原文透传 + 多模态参考图预填草稿
+export {};
 function isValidDate(date: unknown): date is string {
   if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
   const [y, m, d] = date.split("-").map(Number);

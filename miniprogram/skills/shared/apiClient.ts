@@ -7,14 +7,15 @@ const ACCESS_TOKEN_KEY = "voonie_access_token";
 const REFRESH_TOKEN_KEY = "voonie_refresh_token";
 const DEVICE_KEY = "voonie_device_id";
 const ACTIVE_CHARACTER_KEY = "voling_active_character_id";
+const DEFAULT_STYLE_KEY = "voling_default_style_preset";
 const DIARY_NOTIFY_PREF_KEY = "voling_diary_notify_enabled";
 const DIARY_READY_SUBSCRIBE_TMPL_ID = "yiKuT3wuhrHE9XNL9-dC_c4FBmQZIQG0mp-9cgqNaRk";
 
 const OFFICIAL_CHARACTERS = [
-  { id: "official:xia", shortId: "xia", name: "小夏", tagline: "短发、圆眼镜与黄色连帽衫", stylePreset: "warm_watercolor" },
-  { id: "official:chen", shortId: "chen", name: "阿澈", tagline: "黑色短发与鼠尾草绿开衫", stylePreset: "warm_watercolor" },
-  { id: "official:nan", shortId: "nan", name: "南乔", tagline: "深棕长发与豆沙色针织衫", stylePreset: "warm_watercolor" },
-  { id: "official:mu", shortId: "mu", name: "木木", tagline: "利落短发与浅蓝牛仔外套", stylePreset: "warm_watercolor" },
+  { id: "official:xia", shortId: "xia", name: "小夏", avatar: "/assets/images/characters/xia.jpg", tagline: "短发、圆眼镜与黄色连帽衫", stylePreset: "warm_watercolor" },
+  { id: "official:chen", shortId: "chen", name: "阿澈", avatar: "/assets/images/characters/chen.jpg", tagline: "黑色短发与鼠尾草绿开衫", stylePreset: "warm_watercolor" },
+  { id: "official:nan", shortId: "nan", name: "南乔", avatar: "/assets/images/characters/nan.jpg", tagline: "深棕长发与豆沙色针织衫", stylePreset: "warm_watercolor" },
+  { id: "official:mu", shortId: "mu", name: "木木", avatar: "/assets/images/characters/mu.jpg", tagline: "利落短发与浅蓝牛仔外套", stylePreset: "warm_watercolor" },
 ];
 
 const STYLE_PRESETS = [
@@ -114,6 +115,72 @@ function setActiveCharacterId(id: string): void {
   try {
     getWx()?.setStorageSync?.(ACTIVE_CHARACTER_KEY, id);
   } catch {}
+}
+
+function getDefaultStylePreset(): string {
+  try {
+    const val = String(getWx()?.getStorageSync?.(DEFAULT_STYLE_KEY) || "warm_watercolor");
+    return STYLE_PRESETS.some((s) => s.id === val) ? val : "warm_watercolor";
+  } catch {
+    return "warm_watercolor";
+  }
+}
+
+function setDefaultStylePreset(style: string): void {
+  try {
+    getWx()?.setStorageSync?.(DEFAULT_STYLE_KEY, style);
+  } catch {}
+}
+
+function toLocalDateKey(iso: string, timeZone = "Asia/Shanghai"): string {
+  const s = String(iso || "").trim();
+  if (!s) return "";
+  const dateOnly = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (dateOnly) return `${dateOnly[1]}-${dateOnly[2]}-${dateOnly[3]}`;
+  const t = new Date(s);
+  if (Number.isNaN(t.getTime())) return "";
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(t);
+    const year = parts.find((p) => p.type === "year")?.value;
+    const month = parts.find((p) => p.type === "month")?.value;
+    const day = parts.find((p) => p.type === "day")?.value;
+    if (year && month && day) return `${year}-${month}-${day}`;
+  } catch {}
+  const shanghai = new Date(t.getTime() + 8 * 60 * 60 * 1000);
+  const y = shanghai.getUTCFullYear();
+  const m = String(shanghai.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(shanghai.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function extractMoodLabel(diary: any): string {
+  const label = diary?.emotion?.emotion_label_zh || diary?.mood || "平静";
+  return String(label).trim() || "平静";
+}
+
+function extractSafeDiaryTitle(diary: any, dateKey: string): { title: string; isDerivedFromProse: boolean } {
+  const id = String(diary?.job_id || diary?.task_id || diary?.id || "");
+  const panels = Array.isArray(diary?.panels) ? diary.panels : [];
+  const rawTitle = String(diary?.title || "").trim();
+  const rawProse = String(diary?.raw_transcript || diary?.organized_diary || diary?.full_content || "").trim();
+  const strippedTitle = rawTitle.replace(/[…\.]+$/g, "").trim();
+  const matchesProsePrefix = Boolean(strippedTitle && rawProse && rawProse.startsWith(strippedTitle));
+  const isQuickNote = id.startsWith("note-") || panels.length === 0;
+  if (isQuickNote || matchesProsePrefix) {
+    return {
+      title: dateKey ? `手帐记录（${dateKey}）` : "手帐记录",
+      isDerivedFromProse: true,
+    };
+  }
+  return {
+    title: rawTitle || "未命名手帐",
+    isDerivedFromProse: false,
+  };
 }
 
 function rawRequest<T = any>(
@@ -222,6 +289,7 @@ function skillUploadFile(
   ACCESS_TOKEN_KEY,
   REFRESH_TOKEN_KEY,
   ACTIVE_CHARACTER_KEY,
+  DEFAULT_STYLE_KEY,
   DIARY_NOTIFY_PREF_KEY,
   DIARY_READY_SUBSCRIBE_TMPL_ID,
   OFFICIAL_CHARACTERS,
@@ -235,6 +303,11 @@ function skillUploadFile(
   isDiaryReadyNotifyEnabled,
   getActiveCharacterId,
   setActiveCharacterId,
+  getDefaultStylePreset,
+  setDefaultStylePreset,
+  toLocalDateKey,
+  extractMoodLabel,
+  extractSafeDiaryTitle,
   skillRequest,
   skillUploadFile,
 };

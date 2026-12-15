@@ -1,5 +1,6 @@
 // Navigation-only: no storage, credentials, network, diary content or writes.
-module.exports = async function open(args = {}) {
+export {};
+module.exports = async function open(args: Record<string, any> = {}) {
   if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(k => k !== 'date')) {
     return {isError:true,content:[{type:'text',text:'参数无效；只接受用户明确给出的日期。'}]};
   }

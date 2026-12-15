@@ -1,4 +1,5 @@
 // skills/pet-companion/apis/chatWithVonnie.ts — 小微内直连 Vonnie 情绪陪伴（透传原话）
+export {};
 const { ensureSkillAuth } = require("../../shared/authMiddleware.js");
 const { skillRequest } = require("../../shared/apiClient.js");
 

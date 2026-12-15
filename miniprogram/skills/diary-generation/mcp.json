@@ -34,9 +34,13 @@
           },
           "confirmed": {
             "type": "boolean",
-            "description": "用户是否已明确确认立即生成"
+            "description": "必须由用户明确确认立即生成后传 true；未确认时不得设为 true"
           }
-        }
+        },
+        "required": [
+          "text",
+          "confirmed"
+        ]
       },
       "outputSchema": {
         "type": "object",
