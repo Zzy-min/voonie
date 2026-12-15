@@ -82,7 +82,7 @@ Page({
   homeLoading: false,
   homeScope: "",
   homeRevision: 0,
-  onHide() { this.closeChat(); },
+  onHide() { if (this.data.chatVisible) this.closeChat(); },
   stopDiaryUpdates: null as null | (() => void),
   onUnload() { this.homeRevision += 1; this.stopDiaryUpdates?.(); },
 

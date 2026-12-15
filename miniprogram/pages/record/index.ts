@@ -37,6 +37,14 @@ const INSPIRATIONS = [
 
 const { parseHandoff } = require("../../utils/agent-handoff");
 
+const initNav = (() => {
+  try {
+    return getNavInfo();
+  } catch {
+    return { statusBarHeight: 20, navBarHeight: 44, navRightPadding: 96 };
+  }
+})();
+
 const DEFAULT_STYLE_STORAGE_KEY = "voling_default_style_preset";
 const RECOVERY_DRAFTS_PREFIX = "voling_agent_recovery_drafts:";
 const LEGACY_RECOVERY_DRAFT_KEY = "voling_pending_agent_recovery_draft";
@@ -177,9 +185,9 @@ function readDefaultStylePreset(): "chibi_manga" | "warm_watercolor" | "anime_ce
 Page({
   ...homeShareHandlers,
   data: {
-    statusBarHeight: 20,
-    navBarHeight: 44,
-    navRightPadding: 96,
+    statusBarHeight: initNav.statusBarHeight,
+    navBarHeight: initNav.navBarHeight,
+    navRightPadding: initNav.navRightPadding,
     isRecording: false,
     isPaused: false,
     isStarting: false,
@@ -223,6 +231,8 @@ Page({
   proposalKey: "",
   proposalSource: "",
   draftOwnerKey: "",
+  initialLoadHandled: false,
+  trialRefreshTimer: null as ReturnType<typeof setTimeout> | null,
 
   agentDraftQuery: null as any,
   onLoad(query: Record<string, string | undefined> = {}) {
@@ -233,20 +243,28 @@ Page({
     const targetEntryDate = wx.getStorageSync("voling_record_date") || "";
     wx.removeStorageSync("voling_record_date");
     const defaultStyle = readDefaultStylePreset();
-    this.setData({
-      statusBarHeight: nav.statusBarHeight,
-      navBarHeight: nav.navBarHeight,
-      navRightPadding: nav.navRightPadding,
+    const cachedUser = getApp<any>()?.globalData?.currentUser;
+    const navPatch: Record<string, any> = {
       targetEntryDate,
       stylePreset: defaultStyle,
       styleLabel: STYLE_LABEL_MAP[defaultStyle],
-    });
+      trialLimitReached: Boolean(cachedUser && !cachedUser.wechat_bound && cachedUser.guest_generations_remaining === 0),
+    };
+    if (this.data.statusBarHeight !== nav.statusBarHeight) navPatch.statusBarHeight = nav.statusBarHeight;
+    if (this.data.navBarHeight !== nav.navBarHeight) navPatch.navBarHeight = nav.navBarHeight;
+    if (this.data.navRightPadding !== nav.navRightPadding) navPatch.navRightPadding = nav.navRightPadding;
+    this.setData(navPatch);
 
     this.setupRecorder();
     this.restoreAudioDraft();
+    this.initialLoadHandled = true;
   },
 
   onHide() {
+    if (this.trialRefreshTimer !== null) {
+      clearTimeout(this.trialRefreshTimer);
+      this.trialRefreshTimer = null;
+    }
     this.flushTextDraft();
     if (this.data.isStarting) {
       recorderInstance.stop();
@@ -259,8 +277,16 @@ Page({
 
   onShow() {
     this.pageActive = true;
-    this.restoreAudioDraft();
-    this.refreshTrialState();
+    if (this.initialLoadHandled) {
+      this.initialLoadHandled = false;
+    } else {
+      this.restoreAudioDraft();
+    }
+    if (this.trialRefreshTimer !== null) clearTimeout(this.trialRefreshTimer);
+    this.trialRefreshTimer = setTimeout(() => {
+      this.trialRefreshTimer = null;
+      if (this.pageActive) this.refreshTrialState();
+    }, 200);
     this.offerPendingGuestDraft();
     this.consumeAgentHandoff();
   },
@@ -387,6 +413,10 @@ Page({
   },
 
   onUnload() {
+    if (this.trialRefreshTimer !== null) {
+      clearTimeout(this.trialRefreshTimer);
+      this.trialRefreshTimer = null;
+    }
     this.flushTextDraft();
     this.pageActive = false;
     this.polishRequestId++;
@@ -498,9 +528,16 @@ Page({
     this.flushTextDraft();
     if (!this.pageActive || this.data.isRecording || this.data.isStarting) return;
     this.polishRequestId++;
-    this.setData({ polishStatus: "idle", proposedText: "", polishChanges: [], polishMessage: "" });
     this.discardNextStop = false;
-    this.setData({ isStarting: true, uploadFailed: false, draftLocalId: ensureIdempotencyKey() });
+    this.setData({
+      polishStatus: "idle",
+      proposedText: "",
+      polishChanges: [],
+      polishMessage: "",
+      isStarting: true,
+      uploadFailed: false,
+      draftLocalId: ensureIdempotencyKey(),
+    });
     try {
       await recorderInstance.start();
     } catch (err: any) {
@@ -918,8 +955,26 @@ Page({
   },
 
   async onPrimaryRecordTap() {
-    if (!await this.canGenerateDiary()) return;
-    if (this.data.isUploading || this.data.textSubmitting) return;
+    if (this.data.isUploading || this.data.textSubmitting || this.data.isRecording || this.data.isStarting) return;
+    if (this.data.trialLimitReached) {
+      this.showTrialLimit();
+      return;
+    }
+    const cachedUser = getApp<any>()?.globalData?.currentUser;
+    if (cachedUser) {
+      if (!cachedUser.wechat_bound && cachedUser.guest_generations_remaining === 0) {
+        this.setData({ trialLimitReached: true });
+        this.showTrialLimit();
+        return;
+      }
+      this.startRecording();
+      return;
+    }
+    this.setData({ isStarting: true });
+    const allowed = await this.canGenerateDiary();
+    if (!this.pageActive) return;
+    this.setData({ isStarting: false });
+    if (!allowed) return;
     if (!this.data.isRecording) {
       this.startRecording();
     }

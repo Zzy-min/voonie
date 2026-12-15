@@ -31,6 +31,7 @@
         <text wx:if="{{isUploading}}">正在把语音听写成文字…</text>
         <text wx:elif="{{uploadFailed}}">录音已保存在本机，可重新听写</text>
         <text wx:elif="{{isPaused}}">已暂停，点继续接着说</text>
+        <text wx:elif="{{isStarting}}">正在准备麦克风…</text>
         <text wx:elif="{{isRecording}}">正在听。想停就点暂停，说完点完成</text>
         <text wx:elif="{{draftText}}">下面是你刚才说的/写的，可以改完再整理</text>
         <text wx:else>点橙色按钮开始说，或直接在下方写</text>
@@ -97,13 +98,13 @@
     </view>
     <view wx:else class="compose-actions">
       <view
-        class="start-voice-btn {{isUploading || textSubmitting ? 'disabled' : ''}}"
+        class="start-voice-btn {{isUploading || textSubmitting || isStarting ? 'disabled' : ''}}"
         bindtap="onPrimaryRecordTap"
         aria-role="button"
         aria-label="开始说话"
       >
         <image src="/assets/icons/icon-mic.svg" mode="aspectFit" />
-        <text>开始说</text>
+        <text>{{isStarting ? '准备中…' : '开始说'}}</text>
       </view>
       <view class="quick-save-btn {{draftText.length >= 2 && !textSubmitting && !isUploading && !quickSaving ? 'active' : ''}}" bindtap="onSaveQuickNote" aria-role="button">
         <text>{{quickSaving ? '保存中…' : '仅存文字'}}</text>

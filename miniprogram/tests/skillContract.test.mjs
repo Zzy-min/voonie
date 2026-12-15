@@ -901,3 +901,76 @@ test("audit-5 fixes: 401 refresh session pinning, storage-fail preserves recover
   assert.equal(meta.timezone, capturedSentEntry.timezone);
   assert.equal(draftWrites.get("voonie_diary_draft:user-a").localId, capturedSentEntry.local_id);
 });
+
+test("ux-3 fixes: direct native share button, full-bleed pet quick-prompts, fast cached record tap", async () => {
+  // 1. Diary page uses native <button open-type="share"> for 分享小程序
+  const diaryWxml = fs.readFileSync(path.join(root, "pages/diary/index.wxml"), "utf8");
+  assert.match(diaryWxml, /<button[^>]*open-type="share"[^>]*>[\s\S]*?分享小程序/);
+  assert.equal(diaryWxml.includes('bindtap="onShare"'), false);
+
+  // 2. Pet chat quick-prompts use full-bleed wrap with edge fade, enable-flex (not enhanced), and flex-shrink: 0
+  const petWxml = fs.readFileSync(path.join(root, "pages/pet/index.wxml"), "utf8");
+  const petWxss = fs.readFileSync(path.join(root, "pages/pet/index.wxss"), "utf8");
+  assert.match(petWxml, /class="quick-prompts-wrap"/);
+  assert.match(petWxml, /scroll-x\s+enable-flex/);
+  assert.equal(petWxml.includes("enhanced"), false);
+  assert.match(petWxss, /\.quick-prompts-wrap::before/);
+  assert.match(petWxss, /\.quick-row\s*\{[^}]*padding:\s*0\s+24rpx/);
+  assert.match(petWxss, /\.quick-chip\s*\{[^}]*flex-shrink:\s*0/);
+
+  // 3. Record page onPrimaryRecordTap starts recording immediately without awaiting canGenerateDiary when user is cached
+  const recordSource = fs.readFileSync(path.join(root, "pages/record/index.ts"), "utf8");
+  const recordJs = ts.transpileModule(recordSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  let pageConfig = null;
+  let startedCount = 0;
+  let canGenCalls = 0;
+  const recordRequire = (specifier) => {
+    if (specifier === "../../utils/agent-handoff") return handoff;
+    if (specifier === "../../utils/api") {
+      return {
+        diaryDraftKey: () => "voonie_diary_draft:user-a",
+        ensureIdempotencyKey: () => "k-1",
+        getSessionScope: () => "user-a",
+        uploadVoiceFile: () => {}, polishTranscript: () => {}, confirmVoiceEntry: () => {},
+        createTextEntry: () => {}, saveQuickNoteDiary: () => {}, createComicJob: () => {},
+        uploadDiaryReference: () => {}, localTimezone: () => "Asia/Shanghai", nowIsoDate: () => "",
+        getCurrentUser: () => {}, getActiveCharacterId: () => "official:xia", findJobByKey: () => {},
+        invalidateDiaryCache: () => {}, registerLocalRecording: () => {},
+      };
+    }
+    if (specifier === "../../utils/draftStorage") return { readDiaryDraft: () => ({}), writeDiaryDraft: () => true, removeDiaryDraft: () => {}, writeTextDraft: () => true };
+    if (specifier === "../../utils/recorder") return { recorderInstance: { setCallbacks() {}, stop() {}, pause() {}, start: async () => { startedCount++; } } };
+    if (specifier === "../../utils/nav") return { getNavInfo: () => ({ statusBarHeight: 20, navBarHeight: 44, navRightPadding: 96 }) };
+    if (specifier === "../../utils/privacy") return { ensurePrivacyAuthorized: async () => true };
+    if (specifier === "../../utils/transcriptLayout") return { paragraphizeTranscript: (s) => [s] };
+    if (specifier === "../../utils/asyncPool") return { createPool: () => async (fn) => fn() };
+    if (specifier === "../../utils/referenceDraft") return { normalizeReferences: () => [], paragraphAnchor: () => "" };
+    if (specifier === "../../utils/homeShare") return { enableHomeShareMenu: () => {}, homeShareHandlers: {} };
+    if (specifier === "../../utils/subscribe") return { isDiaryReadyNotifyEnabled: () => true, requestDiaryReadySubscribe: async () => ({}), resolveMiniProgramState: () => "trial" };
+    throw new Error(`Unexpected require: ${specifier}`);
+  };
+  vm.runInNewContext(recordJs, {
+    module: { exports: {} },
+    exports: {},
+    require: recordRequire,
+    wx: { getStorageSync: () => "", setStorageSync: () => {}, removeStorageSync: () => {} },
+    getApp: () => ({ globalData: { currentUser: { id: "u1", wechat_bound: true, guest_generations_remaining: 2 }, agentHandoffState: null } }),
+    Page: (cfg) => { pageConfig = cfg; },
+    console, Date, Math, Set, Map, Array, Object, String, Number, Boolean, RegExp, Error, Promise, JSON,
+    setTimeout, clearTimeout, encodeURIComponent, decodeURIComponent,
+  });
+
+  const pageInstance = {
+    ...pageConfig,
+    pageActive: true,
+    data: { ...pageConfig.data },
+    setData(patch) { Object.assign(this.data, patch); },
+    flushTextDraft() { return true; },
+    canGenerateDiary: async () => { canGenCalls++; return true; },
+  };
+  await pageInstance.onPrimaryRecordTap();
+  assert.equal(canGenCalls, 0);
+  assert.equal(startedCount, 1);
+});

@@ -323,6 +323,7 @@
   box-shadow: var(--shadow-cta);
 }
 .start-voice-btn image { width: 32rpx; height: 32rpx; filter: brightness(0) invert(1); }
+.start-voice-btn:active { transform: scale(0.97); }
 .start-voice-btn.disabled { opacity: .45; }
 
 .quick-save-btn {

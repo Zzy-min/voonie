@@ -76,10 +76,10 @@
       <text class="tool-label">编辑</text>
     </view>
 
-    <view class="tool-btn" bindtap="onShare">
+    <button class="tool-btn share-tool-btn" open-type="share">
       <image class="tool-icon-svg" src="/assets/icons/icon-star.svg" mode="aspectFit" />
       <text class="tool-label">分享小程序</text>
-    </view>
+    </button>
     <view class="tool-btn danger-tool" wx:if="{{!readOnly}}" bindtap="onDelete">
       <text class="delete-icon">×</text>
       <text class="tool-label">删除</text>
