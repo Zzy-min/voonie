@@ -71,7 +71,7 @@ def test_status_window_sliding_and_ratios():
     window = StatusWindow(window=300)
     now = 1000.0
     for status in (200, 200, 503, 500, 404):
-        window.record(status, now=now)
+        window.record(status, now=now, busy=status == 503)
     window.record(200, now=now + 301)  # outside the window, prunes old events
     snapshot = window.snapshot(now=now + 301)
     assert snapshot["total"] == 1
@@ -80,7 +80,7 @@ def test_status_window_sliding_and_ratios():
 
     window = StatusWindow(window=300)
     for status in (200, 200, 503, 500):
-        window.record(status, now=now)
+        window.record(status, now=now, busy=status == 503)
     snapshot = window.snapshot(now=now)
     assert snapshot["total"] == 4
     assert snapshot["5xx"] == 2
@@ -95,13 +95,20 @@ def test_status_window_sliding_and_ratios():
 def test_status_window_pure_backpressure_is_not_a_server_error():
     window = StatusWindow(window=300)
     for _ in range(10):
-        window.record(503, now=1000.0)
+        window.record(503, now=1000.0, busy=True)
     window.record(200, now=1000.0)
     snapshot = window.snapshot(now=1000.0)
     assert snapshot["5xx"] == 10
     assert snapshot["server_5xx"] == 0
     assert snapshot["server_error_ratio"] == 0.0
     assert snapshot["busy_503_ratio"] == round(10 / 11, 4)
+
+
+def test_unclassified_503_is_a_server_error():
+    window = StatusWindow()
+    window.record(503)
+    assert window.snapshot()["server_5xx"] == 1
+    assert window.snapshot()["busy_503_ratio"] == 0
 
 
 def test_status_window_cap():

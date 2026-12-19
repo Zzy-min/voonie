@@ -106,14 +106,26 @@ def build_payload(fmt, node, level, issues):
 
 
 def post_json(url, payload, timeout=10, opener=None):
-    """POST a JSON payload. Returns True on 2xx. Never raises."""
+    """POST a JSON payload. Require an explicit success code for Feishu and WeCom. Never raises."""
     opener = opener or urllib.request.urlopen
-    data = json.dumps(payload).encode("utf-8")
-    request = urllib.request.Request(
-        url, data=data, headers={"Content-Type": "application/json"}, method="POST")
     try:
+        request = urllib.request.Request(
+            url, data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
         with opener(request, timeout=timeout) as response:
-            return 200 <= response.status < 300
+            if not 200 <= response.status < 300:
+                return False
+            if "msg_type" not in payload and "msgtype" not in payload:
+                return True
+            body = response.read(65537)
+            if len(body) > 65536:
+                return False
+            result = json.loads(body)
+            if not isinstance(result, dict):
+                return False
+            fields = ("errcode",) if "msgtype" in payload else ("code", "StatusCode")
+            codes = [result[key] for key in fields if key in result]
+            return bool(codes) and all(type(code) is int and code == 0 for code in codes)
     except Exception:
         return False
 

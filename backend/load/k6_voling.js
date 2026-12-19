@@ -38,6 +38,7 @@ const gracefulBusy = new Counter('graceful_busy_503');
 const unexpectedFailure = new Counter('unexpected_failure');
 const unexpectedRate = new Rate('unexpected_failure_rate');
 const readDuration = new Trend('read_duration_ms', true);
+const voiceFailed = new Rate('voice_result_failed');
 const voiceDuration = new Trend('voice_submit_duration_ms', true);
 
 function stagedOptions() {
@@ -48,10 +49,11 @@ function stagedOptions() {
         executor: 'ramping-vus',
         startVUs: 0,
         stages: [stage(100), stage(200), stage(300), stage(500), { duration: '30s', target: 0 }],
-        gracefulRampDown: '30s',
+        gracefulRampDown: '70s', gracefulStop: '70s',
       },
     },
     thresholds: {
+      voice_result_failed: ['rate==0'],
       unexpected_failure_rate: ['rate<0.01'],
       read_duration_ms: ['p(95)<1500', 'p(99)<3000'],
       graceful_busy_503: ['count<100000'],
@@ -71,10 +73,11 @@ function spikeOptions() {
           { duration: '30s', target: peak },
           { duration: '30s', target: 0 },
         ],
-        gracefulRampDown: '10s',
+        gracefulRampDown: '70s', gracefulStop: '70s',
       },
     },
     thresholds: {
+      voice_result_failed: ['rate==0'],
       unexpected_failure_rate: ['rate<0.05'],
       read_duration_ms: ['p(95)<5000'],
     },
@@ -149,7 +152,8 @@ export function setup() {
     }
     const responses = http.batch(requests);
     for (const response of responses) {
-      entries.push(response.status === 201 ? response.json('id') : null);
+      if (response.status !== 201 || !jsonBody(response).id) throw new Error('entry setup failed');
+      entries.push(response.json('id'));
     }
   }
   // Seed poll targets: one comic job for the first few users. setupData is
@@ -174,6 +178,7 @@ export function setup() {
         'Idempotency-Key': localId,
       } },
     );
+    if (response.status !== 202 || !jsonBody(response).job_id) throw new Error('job setup failed');
     if (response.status === 202) {
       jobs.push({ token: users[index], jobId: response.json('job_id') });
     }
@@ -181,13 +186,19 @@ export function setup() {
   return { users, entries, jobs };
 }
 
+function jsonBody(response) {
+  try { return response.json() || {}; } catch (_) { return {}; }
+}
+
 function classify(response, durationTrend) {
-  if (response.status === 503 && response.headers['Retry-After'] !== undefined) {
+  if (response.status === 503 && /^[1-9][0-9]*$/.test(response.headers['Retry-After'])
+      && ['asr_busy', 'decode_busy', 'comic_busy', 'image_busy', 'provider_busy']
+        .includes((jsonBody(response).error || {}).code)) {
     gracefulBusy.add(1);
     unexpectedRate.add(false);
     return 'busy';
   }
-  if (response.status >= 400 || response.status === 0) {
+  if (response.status >= 300 || response.status < 200) {
     unexpectedFailure.add(1);
     unexpectedRate.add(true);
     return 'failed';
@@ -235,10 +246,28 @@ function doVoice(headers, vuId, iteration) {
     timezone: 'Asia/Shanghai',
   }, { headers: voiceHeaders });
   const outcome = classify(response, voiceDuration);
-  check(response, {
-    'voice accepted or gracefully busy': (r) => outcome === 'busy'
-      || r.status === 201 || r.status === 202,
+  if (outcome === 'busy') return;
+  let entry = jsonBody(response);
+  const id = entry.id;
+  const deadline = Date.now() + 60000;
+  if (response.status === 202 && id) {
+    while (entry.status === 'processing' && Date.now() < deadline) {
+      sleep(1);
+      const poll = http.get(baseUrl + '/api/v1/entries/' + encodeURIComponent(id),
+        { headers, timeout: '5s', tags: { name: 'voice_result' } });
+      if (classify(poll, null) !== 'ok' || poll.status !== 200) {
+        entry = {};
+        break;
+      }
+      entry = jsonBody(poll);
+    }
+  }
+  const ok = check(entry, {
+    'voice reaches readable draft': (e) => [201, 202].includes(response.status)
+      && !!id && e.id === id && e.status === 'draft'
+      && typeof e.redacted_text === 'string' && e.redacted_text.trim().length > 0,
   });
+  voiceFailed.add(!ok);
 }
 
 function doComic(headers, entryId, vuId, iteration) {

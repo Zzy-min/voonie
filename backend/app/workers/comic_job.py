@@ -8,6 +8,7 @@ from typing import Any
 
 from arq import cron
 from arq.connections import RedisSettings
+from voonie.backend.app.services.leases import owns_job, run_claimed
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from voonie.backend.app.db.engine import database_engine
@@ -42,6 +43,8 @@ async def update_job(
     result: dict[str, Any] | None = None,
     error: str | None = None,
     finished: bool = False,
+    lease_id: str | None = None,
+    queued_only: bool = False,
 ) -> bool:
     async with session_factory() as session:
         values = {
@@ -54,7 +57,7 @@ async def update_job(
         }
         changed = await session.execute(
             update(Job)
-            .where(Job.id == job_id, Job.status.not_in({"done", "failed", "cancelled"}))
+            .where(owns_job(job_id, lease_id, starting=queued_only))
             .values(**values)
         )
         await session.commit()
@@ -67,11 +70,10 @@ async def update_job(
 async def execute_comic_job(context: dict[str, Any], job_id: str) -> None:
     started_at = time.perf_counter()
     session_factory = context["session_factory"]
-    lease = context.get("lease_id")
     async with session_factory() as session:
         claimed = await session.execute(
             update(Job)
-            .where(Job.id == job_id, ((Job.status == "running") & (Job.lease_id == lease)) if lease else Job.status == "queued")
+            .where(owns_job(job_id, context.get("lease_id"), starting=True))
             .values(status="running", stage="planning", progress=0.1)
         )
         await session.commit()
@@ -143,7 +145,7 @@ async def execute_comic_job(context: dict[str, Any], job_id: str) -> None:
             except Exception:
                 ref_image_bytes = None
 
-        if not await update_job(session_factory, job_id, status="running", stage="rendering", progress=0.25):
+        if not await update_job(session_factory, job_id, lease_id=context.get("lease_id"), status="running", stage="rendering", progress=0.25):
             return
         character_bible = request_data.get("character_bible")
         identity_seed = request_data.get("character_seed")
@@ -188,7 +190,7 @@ async def execute_comic_job(context: dict[str, Any], job_id: str) -> None:
 
         async def report_panels(completed, total):
             return await update_job(
-                session_factory, job_id, status="running", stage="rendering",
+                session_factory, job_id, lease_id=context.get("lease_id"), status="running", stage="rendering",
                 progress=0.25 + 0.6 * completed / total,
             )
 
@@ -205,7 +207,7 @@ async def execute_comic_job(context: dict[str, Any], job_id: str) -> None:
         panel_paths = [item[1] for item in rendered]
         prompts = {item[0]: item[2] for item in rendered}
 
-        if not await update_job(session_factory, job_id, status="running", stage="finalizing", progress=0.85):
+        if not await update_job(session_factory, job_id, lease_id=context.get("lease_id"), status="running", stage="finalizing", progress=0.85):
             return
         result = {
             "title": storyboard.title,
@@ -219,7 +221,7 @@ async def execute_comic_job(context: dict[str, Any], job_id: str) -> None:
         }
         async with session_factory() as session:
             completed = await session.execute(
-                update(Job).where(Job.id == job_id, Job.status == "running")
+                update(Job).where(owns_job(job_id, context.get("lease_id")))
                 .values(status="done", stage="done", progress=1.0, finished_at=datetime.now(timezone.utc))
             )
             if completed.rowcount != 1:
@@ -353,15 +355,10 @@ async def execute_comic_job(context: dict[str, Any], job_id: str) -> None:
     except PanelRenderingStopped:
         return
     except Exception as exc:
-        async with session_factory() as session:
-            job = await session.get(Job, job_id)
-            if job is not None and job.status not in {"done", "cancelled"}:
-                job.status = "failed"
-                job.stage = "failed"
-                job.progress = 0.0
-                job.error = f"{type(exc).__name__}: {exc}"
-                job.finished_at = datetime.now(timezone.utc)
-                await session.commit()
+        await update_job(
+            session_factory, job_id, lease_id=context.get("lease_id"), status="failed",
+            stage="failed", progress=0.0, error=f"{type(exc).__name__}: {exc}", finished=True,
+        )
         raise
 
 
@@ -372,7 +369,6 @@ async def run_inline_comic_job(context: dict[str, Any], job_id: str) -> None:
             return
         slot = gate.take(context.get("queue_owner", "hardware"), key=job_id) if hasattr(gate, "take") else gate
         async with slot:
-            from voonie.backend.app.services.leases import run_claimed
             settings = context.get("settings")
             if settings is None or ":memory:" in settings.DATABASE_URL:
                 await run_claimed(context, job_id, execute_comic_job)
@@ -401,23 +397,23 @@ async def run_inline_comic_job(context: dict[str, Any], job_id: str) -> None:
     except Exception as exc:
         logging.getLogger("voonie.jobs").exception("inline comic job failed before completion")
         await update_job(
-            context["session_factory"], job_id, status="failed", stage="failed",
+            context["session_factory"], job_id, queued_only=True, status="failed", stage="failed",
             progress=0, error=f"{type(exc).__name__}: {exc}", finished=True,
         )
 
 
 async def generate_comic_job(ctx: dict[str, Any], job_id: str) -> None:
-    await execute_comic_job(ctx, job_id)
+    await run_claimed(ctx, job_id, execute_comic_job)
 
 
 async def generate_storybook_job(ctx: dict[str, Any], job_id: str) -> None:
     from voonie.backend.app.workers.storybook_job import execute_storybook_job
-    await execute_storybook_job(ctx, job_id)
+    await run_claimed(ctx, job_id, execute_storybook_job)
 
 
 async def generate_panel_retry_job(ctx: dict[str, Any], job_id: str) -> None:
     from voonie.backend.app.workers.panel_retry_job import execute_panel_retry_job
-    await execute_panel_retry_job(ctx, job_id)
+    await run_claimed(ctx, job_id, execute_panel_retry_job)
 
 
 async def worker_startup(ctx: dict[str, Any]) -> None:

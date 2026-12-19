@@ -188,7 +188,7 @@ async def run_compat_job(
         if existing.status == "done":
             return existing
         raise HTTPException(status_code=409, detail="An unfinished request already uses this idempotency key")
-    await db.refresh(job)
+    # The committed job already has an ID. Do not pin a connection while waiting.
     context = {
         "settings": request.app.state.settings,
         "wechat_subscribe_client": getattr(request.app.state, "wechat_subscribe_client", None),
@@ -199,7 +199,8 @@ async def run_compat_job(
         "storage": request.app.state.storage,
         "embedding_provider": request.app.state.embedding_provider,
     }
-    task = asyncio.create_task(execute_comic_job(context, job.id))
+    from voonie.backend.app.services.leases import run_claimed
+    task = asyncio.create_task(run_claimed(context, job.id, execute_comic_job))
     request.app.state.inline_tasks.add(task)
     task.add_done_callback(request.app.state.inline_tasks.discard)
     done, _ = await asyncio.wait({task}, timeout=request.app.state.settings.COMPAT_WAIT_SECONDS)

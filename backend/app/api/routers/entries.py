@@ -168,6 +168,7 @@ async def create_voice_entry(
 
     suffix = Path(audio_file.filename or "voice.bin").suffix.lower() or ".bin"
     retained = False
+    ticket = None
     temp_path = request.app.state.settings.TEMP_MEDIA_DIR / f"voice_{uuid.uuid4().hex}{suffix}"
     size = 0
     reserved = False
@@ -225,6 +226,8 @@ async def create_voice_entry(
                     if not deferred:
                         raise ApiError(409, "entry_processing", "语音处理中")
                     response.status_code = 202
+                    response.headers["Location"] = f"{request.app.state.settings.API_PREFIX}/entries/{existing.id}"
+                    response.headers["Retry-After"] = "2"
                     return serialize(existing)
                 lease = existing.audio_delete_after
                 now = datetime.now(timezone.utc)
@@ -239,6 +242,8 @@ async def create_voice_entry(
             else:
                 if existing.event_json.get("_source_hash") != source_hash:
                     raise ApiError(409, "idempotency_conflict", "local_id was already used for different content")
+                if existing.event_json.get("voice_failed"):
+                    raise ApiError(409, "voice_failed", "上次录音处理失败，请确认后重新提交")
                 return serialize(existing)
         placeholder = DiaryEntry(
             user_id=current_user.id, local_id=local_id, entry_date=entry_date, timezone=timezone_name,
@@ -247,6 +252,7 @@ async def create_voice_entry(
         )
         if deferred:
             await voice_queue.capacity(db)
+            ticket = request.app.state.compute.voice.reserve(current_user.id, size)
             placeholder.audio_key = temp_path.name
             placeholder.event_json = {"_source_hash": source_hash, "_voice_phase":"queued"}
         db.add(placeholder)
@@ -264,7 +270,8 @@ async def create_voice_entry(
             raise ApiError(409, "entry_processing", "The matching voice entry is still being transcribed")
         if deferred:
             retained = True
-            voice_queue.schedule(request.app, placeholder.id)
+            voice_queue.schedule(request.app, placeholder.id, ticket)
+            ticket = None
             response.status_code = 202
             response.headers["Location"] = f"{request.app.state.settings.API_PREFIX}/entries/{placeholder.id}"
             response.headers["Retry-After"] = "2"
@@ -300,6 +307,8 @@ async def create_voice_entry(
         logging.getLogger("uvicorn.error").info(
             "voice_processing ms=%.1f stages=%s", (perf_counter() - started) * 1000, timings
         )
+        if ticket is not None:
+            request.app.state.compute.voice.release(ticket)
         if not retained:
             temp_path.unlink(missing_ok=True)
 

@@ -48,8 +48,7 @@ class Gate:
                 self.active += 1
                 fut.set_result(True)
 
-    @asynccontextmanager
-    async def take(self, user, size=0, key=None):
+    def reserve(self, user, size=0, key=None):
         if (self.active >= self.count and self.waiting >= self.maximum) or (
                 self.byte_limit and self.size + size > self.byte_limit):
             raise busy(self.name)
@@ -62,25 +61,34 @@ class Gate:
         if key is not None:
             self.ids[key] = f
         self.advance()
+        return (user, size, key, f)
+
+    def release(self, ticket):
+        user, size, key, f = ticket
+        self.size -= size
+        if key is not None:
+            self.ids.pop(key, None)
+        if f.done() and not f.cancelled():
+            self.active -= 1
+        elif user in self.users and f in self.users[user]:
+            self.users[user].remove(f)
+            self.waiting -= 1
+            if not self.users[user]:
+                del self.users[user]
+        self.advance()
+
+    @asynccontextmanager
+    async def take(self, user, size=0, key=None, *, ticket=None, timeout=None):
+        slot = ticket if ticket is not None else self.reserve(user, size, key)
         try:
             try:
-                async with asyncio.timeout(self.seconds):
-                    await f
+                async with asyncio.timeout(self.seconds if timeout is None else timeout):
+                    await slot[3]
             except TimeoutError:
                 raise busy(self.name) from None
             yield
         finally:
-            self.size -= size
-            if key is not None:
-                self.ids.pop(key, None)
-            if f.done() and not f.cancelled():
-                self.active -= 1
-            elif user in self.users and f in self.users[user]:
-                self.users[user].remove(f)
-                self.waiting -= 1
-                if not self.users[user]:
-                    del self.users[user]
-            self.advance()
+            self.release(slot)
 
 
 class Compute:
@@ -177,11 +185,16 @@ class Compute:
 async def transcribe(app, owner, audio, filename):
     node = app.state.compute
     async with node.voice.take(owner, len(audio)):
-        token = decode_node.set(node if node.enabled and node.voice.active > 1 else None)
-        try:
-            return await app.state.asr_service.transcribe(audio, filename=filename)
-        finally:
-            decode_node.reset(token)
+        return await transcribe_admitted(app, audio, filename)
+
+
+async def transcribe_admitted(app, audio, filename):
+    node = app.state.compute
+    token = decode_node.set(node if node.enabled and node.voice.active > 1 else None)
+    try:
+        return await app.state.asr_service.transcribe(audio, filename=filename)
+    finally:
+        decode_node.reset(token)
 
 
 async def admit_comic(request, db):

@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import asyncio
 
+from voonie.backend.app.services.leases import owns_job
 from sqlalchemy import select, update
 
 from voonie.backend.app.db.models import DiaryArtifact, Job, Panel, User
@@ -13,7 +14,7 @@ async def execute_panel_retry_job(context: dict, job_id: str) -> None:
     session_factory = context["session_factory"]
     async with session_factory() as session:
         claimed = await session.execute(
-            update(Job).where(Job.id == job_id, ((Job.status == "running") & (Job.lease_id == context["lease_id"])) if context.get("lease_id") else Job.status == "queued")
+            update(Job).where(owns_job(job_id, context.get("lease_id"), starting=True))
             .values(status="running", stage="rendering", progress=0.3)
         )
         await session.commit()
@@ -30,10 +31,11 @@ async def execute_panel_retry_job(context: dict, job_id: str) -> None:
             )
         )
         if artifact is None or panel is None:
-            job.status = "failed"
-            job.stage = "failed"
-            job.error = "artifact_or_panel_missing"
-            job.finished_at = datetime.now(timezone.utc)
+            await session.execute(
+                update(Job).execution_options(synchronize_session=False).where(owns_job(job_id, context.get("lease_id"))).values(
+                    status="failed", stage="failed", error="artifact_or_panel_missing",
+                    finished_at=datetime.now(timezone.utc))
+            )
             await session.commit()
             return
         storyboard_panel = ComicPanel.model_validate(panel.storyboard_json)
@@ -77,7 +79,7 @@ async def execute_panel_retry_job(context: dict, job_id: str) -> None:
         storyboard_panel.image_url = context["storage"].get_file_url(image_path)
         async with session_factory() as session:
             completed = await session.execute(
-                update(Job).where(Job.id == job_id, Job.status == "running")
+                update(Job).where(owns_job(job_id, context.get("lease_id")))
                 .values(status="done", stage="done", progress=1.0, finished_at=datetime.now(timezone.utc))
             )
             if completed.rowcount != 1:
@@ -126,6 +128,7 @@ async def execute_panel_retry_job(context: dict, job_id: str) -> None:
         await update_job(
             session_factory,
             job_id,
+            lease_id=context.get("lease_id"),
             status="failed",
             stage="failed",
             progress=0.0,

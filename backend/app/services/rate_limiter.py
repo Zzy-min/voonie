@@ -46,8 +46,12 @@ class RateLimiter:
             index_elements=["user_id", "scope", "window_start"],
             set_={"count": RateLimitCounter.count + 1},
             where=RateLimitCounter.count < limit,
-        ).returning(RateLimitCounter.count)
-        if await db.scalar(statement) is None:
+        )
+        # SQLite RETURNING may leave a write cursor open while another task
+        # commits on the shared in-memory connection. This upsert changes
+        # exactly one row on admission and no rows on rejection.
+        result = await db.execute(statement)
+        if result.rowcount != 1:
             raise self._limit_error(now)
         if commit:
             await db.commit()

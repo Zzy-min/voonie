@@ -59,7 +59,7 @@ python backend/load/run_isolated.py --scenario none --serve 600 --keep --log-lev
 
 语音提交按 `K6_VOICE_SYNC_PCT`（默认 50）混合两条路径：同步短语音（无
 `Prefer` 头，ASR 完成后返回 201，全程占用语音门控名额）与异步长语音
-（`Prefer: respond-async`，立即返回 202）。setup 阶段为前最多 10 个用户各
+（`Prefer: respond-async`，成功预留名额后返回 202）。setup 阶段为前最多 10 个用户各
 预建 1 个漫画任务作为轮询种子（`setupData` 会按 VU 深拷贝，测试期间新建的
 任务仅创建者可见；种子列表保证所有 VU 从首轮就能轮询，完成任务结果中的
 媒体文件会顺带触发缩略图读取）。
@@ -68,13 +68,13 @@ python backend/load/run_isolated.py --scenario none --serve 600 --keep --log-lev
 
 | 验收项 | 阶梯场景 (A) | 尖峰场景 (B) | 数据来源 |
 |---|---|---|---|
-| 意外失败率（非 503、非带 Retry-After 的 503） | < 1% | < 5% | k6 `unexpected_failure_rate` |
-| 优雅背压（503 + Retry-After） | 允许少量 | 预期大量出现，计数 > 0 | k6 `graceful_busy_503` |
-| 真崩溃比率（500/502/504，不含 503） | < 2% warning / < 10% critical | 同左 | `/internal/metrics` 的 `http.server_error_ratio` |
-| 背压比率（503 占比） | < 30% warning / < 60% critical | 超限即告警，证明背压生效 | `/internal/metrics` 的 `http.busy_503_ratio` |
+| 意外失败率（排除明确背压） | < 1% | < 5% | k6 `unexpected_failure_rate` |
+| 优雅背压（503 + 正整数 Retry-After + 已知繁忙码） | 允许少量 | 预期大量出现，计数 > 0 | k6 `graceful_busy_503` |
+| 服务端错误率（含非背压 503） | < 2% warning / < 10% critical | 同左 | `/internal/metrics` 的 `http.server_error_ratio` |
+| 背压比率（明确背压占比） | < 30% warning / < 60% critical | 超限即告警，证明背压生效 | `/internal/metrics` 的 `http.busy_503_ratio` |
 | 读请求延迟 P95 | < 1500 ms | < 5000 ms | k6 `read_duration_ms` |
 | 读请求延迟 P99 | < 3000 ms | 观察记录 | k6 `read_duration_ms` |
-| 语音提交延迟 P95（202 立即返回） | < 500 ms | < 500 ms | k6 `voice_submit_duration_ms` |
+| 语音提交延迟 P95（混合同步和异步，仅异步目标为 500 ms） | < 500 ms | < 500 ms | k6 `voice_submit_duration_ms` |
 | 同步语音路径覆盖 | 按 `K6_VOICE_SYNC_PCT`（默认 50%）混合 201 同步路径 | 同左 | k6 检查点 + 服务端日志 |
 | 轮询与缩略图覆盖 | setup 预置最多 10 个种子任务，所有 VU 从首轮即可轮询；完成任务结果触发缩略图读取 | 同左 | k6 迭代混比 + 服务端日志 |
 | 中断迭代 | 0 | 0 | k6 execution 段 |
@@ -96,6 +96,14 @@ python backend/load/run_isolated.py --scenario none --serve 600 --keep --log-lev
 结论：背压（503 + Retry-After）、队列有界、内存保护在尖峰下均按设计生效，
 读请求不受 AI 任务排队影响（p95 保持数十毫秒）。全量 500/1000 VU 压测仍需
 在更安静的机器或 Linux 上执行，本机 VU 冷启动较慢。
+
+### 业务结果验收
+
+已受理的语音必须返回同一条目的非空草稿。收到 202 后每秒轮询，最长约 60 秒。
+任何失败都会让 voice_result_failed 阈值不通过。仅 asr_busy、decode_busy、
+comic_busy、image_busy 和 provider_busy 配合 503 和正整数 Retry-After 计入背压。
+隔离脚本在 k6 结束后最多等待 180 秒，汇总 SQLite 中语音和漫画任务终态到 drain。
+存在未完成或失败记录时退出码非零。轮询改变了请求构成，不能与仅统计提交的旧结果直接比较。
 
 ## 六、告警联动
 

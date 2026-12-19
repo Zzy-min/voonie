@@ -3,12 +3,43 @@ from datetime import datetime, timedelta, timezone
 from secrets import token_hex
 
 from sqlalchemy import select, update
-from voonie.backend.app.db.models import Job
+from voonie.backend.app.db.models import DailyDiary, Job
 from voonie.backend.app.providers.guard import before_paid
 
 
 def now():
     return datetime.now(timezone.utc)
+
+
+HEARTBEAT_SECONDS = 20
+
+
+def owns_job(job_id, lease, *, starting=False):
+    if lease is None:
+        return (Job.id == job_id) & (Job.status == ("queued" if starting else "running")) & Job.lease_id.is_(None)
+    return ((Job.id == job_id) & (Job.status == "running")
+            & (Job.lease_id == lease) & (Job.lease_until > now()))
+
+
+async def _stop_orphan(factory, job_id, lease):
+    # Only the supervisor may retire an expired lease, after the work has
+    # stopped. Never touch a replacement lease or replay a paid operation.
+    async with factory() as db:
+        if not await db.scalar(select(Job.id).where(
+            Job.id == job_id, Job.lease_id == lease, Job.status == "running"
+        )):
+            return
+        stopped = await db.execute(update(Job).where(
+            Job.id == job_id, Job.lease_id == lease, Job.status == "running"
+        ).values(status="failed", stage="failed", error="lease_lost", finished_at=now()))
+        if stopped.rowcount:
+            job = await db.get(Job, job_id)
+            if job.type == "storybook":
+                await db.execute(update(DailyDiary).where(
+                    DailyDiary.id == job.request_json.get("daily_diary_id"),
+                    DailyDiary.status == "generating"
+                ).values(status="failed"))
+        await db.commit()
 
 
 async def run_claimed(context, job_id, execute):
@@ -27,24 +58,46 @@ async def run_claimed(context, job_id, execute):
             values = {"lease_until":now()+timedelta(seconds=90)}
             if paid:
                 values["paid_started"] = True
-            r = await db.execute(update(Job).where(Job.id==job_id,Job.lease_id==lease,
-                Job.lease_until>now(),Job.status=="running").values(**values))
+            result = await db.execute(update(Job).where(owns_job(job_id, lease)).values(**values))
             await db.commit()
-            if not r.rowcount:
-                raise RuntimeError("job lease expired")
+            if result.rowcount:
+                return True
+            # Publication may have succeeded while notifications are in flight.
+            if not paid and await db.scalar(select(Job.id).where(
+                Job.id == job_id, Job.lease_id == lease, Job.status.in_(["done", "failed"])
+            )):
+                return False
+            raise RuntimeError("job lease expired")
 
     async def heartbeat():
         while True:
-            await asyncio.sleep(20)
-            await renew()
-    task = asyncio.create_task(heartbeat())
+            await asyncio.sleep(HEARTBEAT_SECONDS)
+            if not await renew():
+                return
+
+    beat = asyncio.create_task(heartbeat())
     token = before_paid.set(renew)
+    work = asyncio.create_task(execute({**context, "lease_id": lease}, job_id))
     try:
-        await execute({**context,"lease_id":lease},job_id)
+        done, _ = await asyncio.wait((work, beat), return_when=asyncio.FIRST_COMPLETED)
+        if beat in done:
+            try:
+                await beat
+            except Exception:
+                work.cancel()
+                await asyncio.gather(work, return_exceptions=True)
+                await _stop_orphan(factory, job_id, lease)
+                raise
+        try:
+            return await work
+        finally:
+            # A fenced write can return before the next heartbeat.
+            await _stop_orphan(factory, job_id, lease)
     finally:
         before_paid.reset(token)
-        task.cancel()
-        await asyncio.gather(task,return_exceptions=True)
+        beat.cancel()
+        work.cancel()
+        await asyncio.gather(beat, work, return_exceptions=True)
 
 
 async def resume(app):

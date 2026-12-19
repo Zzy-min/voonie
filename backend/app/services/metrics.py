@@ -24,10 +24,10 @@ class StatusWindow:
         self.events = deque()
         self.lock = Lock()
 
-    def record(self, status, now=None):
+    def record(self, status, now=None, *, busy=False):
         now = time.monotonic() if now is None else now
         with self.lock:
-            self.events.append((now, status))
+            self.events.append((now, status, busy and status == 503))
             self._prune(now)
 
     def _prune(self, now):
@@ -42,14 +42,15 @@ class StatusWindow:
         with self.lock:
             self._prune(now)
             total = len(self.events)
-            server_errors = sum(1 for _, status in self.events if status >= 500)
-            busy = sum(1 for _, status in self.events if status == 503)
+            server_errors = sum(1 for _, status, _ in self.events if status >= 500)
+            busy = sum(1 for _, _, flag in self.events if flag)
+            unavailable = sum(1 for _, status, _ in self.events if status == 503)
         true_errors = server_errors - busy
         return {
             "window_seconds": self.window,
             "total": total,
             "5xx": server_errors,
-            "503": busy,
+            "503": unavailable,
             # Graceful 503 backpressure (Retry-After) is not a crash: real
             # server errors and busy ratio are reported separately so normal
             # load shedding never pages as a 5xx incident.

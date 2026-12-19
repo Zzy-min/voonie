@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime, timezone
+from voonie.backend.app.services.leases import owns_job
 from sqlalchemy import update
 
 from voonie.backend.app.db.models import DailyDiary, DiaryArtifact, Job, Panel, User
@@ -23,7 +24,7 @@ async def _execute_storybook_job(context: dict, job_id: str) -> None:
     session_factory = context["session_factory"]
     async with session_factory() as session:
         claimed = await session.execute(
-            update(Job).where(Job.id == job_id, ((Job.status == "running") & (Job.lease_id == context["lease_id"])) if context.get("lease_id") else Job.status == "queued")
+            update(Job).where(owns_job(job_id, context.get("lease_id"), starting=True))
             .values(status="running", stage="planning", progress=0.15)
         )
         await session.commit()
@@ -34,28 +35,30 @@ async def _execute_storybook_job(context: dict, job_id: str) -> None:
         request_data = dict(job.request_json)
         daily = await session.get(DailyDiary, request_data["daily_diary_id"])
         if daily is None or not daily.summary:
-            job.status = "failed"
-            job.stage = "failed"
-            job.error = "summary_required"
-            job.finished_at = datetime.now(timezone.utc)
+            await session.execute(
+                update(Job).execution_options(synchronize_session=False).where(owns_job(job_id, context.get("lease_id"))).values(
+                    status="failed", stage="failed", error="summary_required",
+                    finished_at=datetime.now(timezone.utc))
+            )
             await session.commit()
             return
         character = CharacterConfig.model_validate(request_data.get("character", {}))
         page_count = request_data["page_count"]
         prompt = f"PAGE_COUNT={page_count}\n{daily.summary}"
-        parsed = await context["storyboard_agent"].provider.complete_json(
-            "你是成人私人日记的每日绘本分镜作家。只输出 DailyStorybook JSON。",
-            prompt,
-        )
-        storybook = DailyStorybook.model_validate(parsed)
-        if len(storybook.pages) != page_count:
-            raise ValueError("storybook page count mismatch")
         summary_text = daily.summary
         emotion_label = (daily.emotion_arc_json or ["平静"])[0]
         daily_id = daily.id
         user_id = job.user_id
 
-    if not await update_job(session_factory, job_id, status="running", stage="rendering", progress=0.35):
+    parsed = await context["storyboard_agent"].provider.complete_json(
+        "你是成人私人日记的每日绘本分镜作家。只输出 DailyStorybook JSON。",
+        prompt,
+    )
+    storybook = DailyStorybook.model_validate(parsed)
+    if len(storybook.pages) != page_count:
+        raise ValueError("storybook page count mismatch")
+
+    if not await update_job(session_factory, job_id, lease_id=context.get("lease_id"), status="running", stage="rendering", progress=0.35):
         return
     panels = [
         ComicPanel(
@@ -92,21 +95,16 @@ async def _execute_storybook_job(context: dict, job_id: str) -> None:
         context["composer"].compose_4panel_strip, board, panel_paths[:4], job_id
     )
     async with session_factory() as session:
-        job = await session.get(Job, job_id)
         completed = await session.execute(
-            update(Job).where(Job.id == job_id, Job.status == "running")
+            update(Job).where(owns_job(job_id, context.get("lease_id")))
             .values(status="done", stage="done", progress=1.0, finished_at=datetime.now(timezone.utc))
         )
         if completed.rowcount != 1:
             await session.rollback()
             for path in [*panel_paths, composite_path]:
                 context["storage"].delete(path)
-            async with session_factory() as reset_session:
-                cancelled_daily = await reset_session.get(DailyDiary, daily_id)
-                if cancelled_daily is not None and cancelled_daily.status == "generating":
-                    cancelled_daily.status = "ready"
-                    await reset_session.commit()
             return
+        job = await session.get(Job, job_id)
         daily = await session.get(DailyDiary, daily_id)
         daily.generation_version += 1
         daily.status = "completed"
@@ -158,13 +156,14 @@ async def execute_storybook_job(context: dict, job_id: str) -> None:
     except Exception as exc:
         session_factory = context["session_factory"]
         async with session_factory() as session:
-            job = await session.get(Job, job_id)
-            if job is None or job.status in {"done", "failed", "cancelled"}:
+            changed = await session.execute(
+                update(Job).execution_options(synchronize_session=False).where(owns_job(job_id, context.get("lease_id"))).values(
+                    status="failed", stage="failed", error=type(exc).__name__,
+                    finished_at=datetime.now(timezone.utc))
+            )
+            if not changed.rowcount:
                 return
-            job.status = "failed"
-            job.stage = "failed"
-            job.error = type(exc).__name__
-            job.finished_at = datetime.now(timezone.utc)
+            job = await session.get(Job, job_id)
             daily_id = job.request_json.get("daily_diary_id")
             if daily_id:
                 daily = await session.get(DailyDiary, daily_id)

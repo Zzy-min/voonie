@@ -139,6 +139,20 @@ def test_post_json_delivers_to_simulated_receiver(alert, receiver):
     assert Receiver.received[0]["issues"][0]["name"] == "swap_usage_high"
 
 
+@pytest.mark.parametrize("fmt,body,ok", [
+    ("feishu", '{"code":0}', True), ("feishu", '{"StatusCode":0}', True),
+    ("feishu", '{"code":0,"StatusCode":1}', False), ("feishu", "{}", False),
+    ("wecom", '{"errcode":0}', True), ("wecom", '{"errcode":400}', False),
+    ("wecom", '{"errcode":false}', False), ("wecom", "invalid", False),
+])
+def test_webhook_acknowledgement(alert, fmt, body, ok):
+    import io
+    response = io.BytesIO(body.encode())
+    response.status = 200
+    payload = alert["build_payload"](fmt, "test", "ok", [])
+    assert alert["post_json"]("http://localhost", payload, opener=lambda *a, **kw: response) is ok
+
+
 def test_post_json_failure_does_not_raise(alert):
     assert alert["post_json"]("http://127.0.0.1:1/hook", {"a": 1}, timeout=1) is False
 

@@ -20,6 +20,7 @@ import json
 import os
 import secrets
 import shutil
+import sqlite3
 import socket
 import subprocess
 import sys
@@ -202,6 +203,27 @@ def run_k6(k6_bin, base_url, scenario, args, extra_env):
     }
 
 
+def drain(path, timeout=180):
+    """Include the outcomes of work still pending when k6 stops."""
+    start = time.monotonic()
+    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        while True:
+            voice = dict(db.execute(
+                "SELECT CASE WHEN status='draft' AND trim(coalesce(redacted_text,''))='' "
+                "THEN 'empty' ELSE status END AS outcome, count(*) FROM diary_entries "
+                "WHERE input_type='voice' GROUP BY outcome"))
+            jobs = dict(db.execute("SELECT status, count(*) FROM jobs GROUP BY status"))
+            elapsed = time.monotonic() - start
+            pending = voice.get("processing") or jobs.keys() & {"queued", "leased", "running"}
+            if not pending or elapsed >= timeout:
+                return {"voice": voice, "jobs": jobs, "seconds": round(elapsed, 2),
+                        "ok": set(voice) <= {"draft"} and set(jobs) <= {"done"}}
+            time.sleep(1)
+    finally:
+        db.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=0, help="0 picks a free port")
@@ -281,6 +303,7 @@ def main():
             summary["runs"].append(run)
             print(f"scenario {scenario} exit={run['returncode']} "
                   f"({run['seconds']}s)", flush=True)
+        summary["drain"] = drain(work_dir / "load.db")
         sampler.stop()
         summary["metrics_peaks"] = sampler.peaks
         summary["metrics_samples"] = sampler.samples
@@ -304,7 +327,7 @@ def main():
     if args.output:
         Path(args.output).write_text(text, encoding="utf-8")
     failed = [run for run in summary["runs"] if run["returncode"] != 0]
-    return 1 if failed else 0
+    return 1 if failed or not summary["drain"]["ok"] else 0
 
 
 if __name__ == "__main__":

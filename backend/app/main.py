@@ -67,7 +67,6 @@ def build_lifespan(app_settings: Settings):
         app.state.wechat_subscribe_client = http_client
         from voonie.backend.app.services import voice_queue
         app.state.voice_pending = set()
-        app.state.voice_workers = asyncio.Semaphore(3)
         hardware_recovery = None
         if app_settings.HARDWARE_ENABLED:
             from voonie.backend.app.services.hardware import recovery_loop
@@ -187,7 +186,9 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
             if response is not None:
                 response.headers["X-Request-ID"] = request_id
                 response.headers["X-Trace-ID"] = trace_id
-            request.app.state.status_window.record(status_code)
+            request.app.state.status_window.record(
+                status_code, busy=getattr(request.state, "backpressure", False)
+            )
             access_logger.info(json.dumps({
                 "event": "http_request",
                 "request_id": request_id,
