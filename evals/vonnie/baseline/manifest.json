@@ -1,0 +1,6 @@
+{
+  "sha256": "5c02d60a969371b24a2cd35bd6ac3a08299654396b8d24c70051269dd55b0afd",
+  "source": "deployed 1.0.5, chat-calendar-followup-20261024",
+  "receipt": "outputs/chat-calendar-followup-20261024/backend-deployment-receipt.json",
+  "synthetic_evaluation_only": true
+}

@@ -1,0 +1,13 @@
+{
+  "name": "vonnie-local-evals",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Synthetic-only offline dialogue evaluation; no production dependency",
+  "type": "module",
+  "scripts": {
+    "offline": "node run.mjs"
+  },
+  "devDependencies": {
+    "promptfoo": "0.125.0"
+  }
+}

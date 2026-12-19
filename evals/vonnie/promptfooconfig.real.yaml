@@ -1,0 +1,19 @@
+description: "REAL AUTHORIZED SYNTHETIC EVAL - human review required"
+prompts:
+  - "{{case.message}}"
+providers:
+  - id: file://provider.py
+    label: deployed-baseline-real
+    config:
+      mode: real
+      variant: baseline
+  - id: file://provider.py
+    label: candidate-real
+    config:
+      mode: real
+      variant: candidate
+tests: file://cases.json
+defaultTest:
+  assert:
+    - type: python
+      value: file://assertions.py

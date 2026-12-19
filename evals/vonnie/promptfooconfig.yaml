@@ -1,0 +1,19 @@
+description: "OFFLINE FIXTURE CONTRACTS ONLY - not a naturalness quality score"
+prompts:
+  - "{{case.message}}"
+providers:
+  - id: file://provider.py
+    label: deployed-baseline-offline
+    config:
+      mode: offline
+      variant: baseline
+  - id: file://provider.py
+    label: candidate-offline
+    config:
+      mode: offline
+      variant: candidate
+tests: file://cases.json
+defaultTest:
+  assert:
+    - type: python
+      value: file://assertions.py
