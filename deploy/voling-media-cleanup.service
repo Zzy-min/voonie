@@ -1,0 +1,16 @@
+[Unit]
+Description=Voling old unreferenced media cleanup
+After=voonie-backend.service
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/opt/sites/vonnie.xyz/venv/bin/python /opt/sites/vonnie.xyz/backend/scripts/sweep_orphan_media.py --database /opt/sites/vonnie.xyz/backend/voonie.db --media-dir /opt/sites/vonnie.xyz/backend/temp_media
+TimeoutStartSec=30
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/sites/vonnie.xyz/backend
+

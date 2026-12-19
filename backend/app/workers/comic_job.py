@@ -67,10 +67,11 @@ async def update_job(
 async def execute_comic_job(context: dict[str, Any], job_id: str) -> None:
     started_at = time.perf_counter()
     session_factory = context["session_factory"]
+    lease = context.get("lease_id")
     async with session_factory() as session:
         claimed = await session.execute(
             update(Job)
-            .where(Job.id == job_id, Job.status == "queued")
+            .where(Job.id == job_id, ((Job.status == "running") & (Job.lease_id == lease)) if lease else Job.status == "queued")
             .values(status="running", stage="planning", progress=0.1)
         )
         await session.commit()
@@ -110,8 +111,7 @@ async def execute_comic_job(context: dict[str, Any], job_id: str) -> None:
         logging.getLogger("uvicorn.error").info("diary_planning_ms=%d", int((time.perf_counter() - planning_started) * 1000))
         review_started = time.perf_counter()
         if owner and owner.wechat_openid and context["image_service"].settings.CONTENT_REVIEW_ENABLED:
-            async with httpx.AsyncClient() as client:
-                await ContentReview(context["image_service"].settings, client).check_text(
+            review = ContentReview(context["image_service"].settings, context["wechat_subscribe_client"]).check_text(
                     "\n".join([
                         storyboard.title,
                         storyboard.organized_diary,
@@ -128,6 +128,10 @@ async def execute_comic_job(context: dict[str, Any], job_id: str) -> None:
                     ]),
                     owner.wechat_openid if owner else None,
                 )
+            if "subscribe_loop" in context:
+                await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(review, context["subscribe_loop"]))
+            else:
+                await review
         logging.getLogger("uvicorn.error").info("diary_review_ms=%d", int((time.perf_counter() - review_started) * 1000))
 
         ref_image_b64 = request_data.get("ref_image_b64")
@@ -363,10 +367,15 @@ async def execute_comic_job(context: dict[str, Any], job_id: str) -> None:
 
 async def run_inline_comic_job(context: dict[str, Any], job_id: str) -> None:
     try:
-        async with context["inline_job_semaphore"]:
+        gate = context["inline_job_semaphore"]
+        if job_id in getattr(gate, "ids", {}):
+            return
+        slot = gate.take(context.get("queue_owner", "hardware"), key=job_id) if hasattr(gate, "take") else gate
+        async with slot:
+            from voonie.backend.app.services.leases import run_claimed
             settings = context.get("settings")
             if settings is None or ":memory:" in settings.DATABASE_URL:
-                await execute_comic_job(context, job_id)
+                await run_claimed(context, job_id, execute_comic_job)
                 return
 
             # Keep synchronous image processing off the HTTP event loop.
@@ -382,7 +391,7 @@ async def run_inline_comic_job(context: dict[str, Any], job_id: str) -> None:
                         "session_factory": async_sessionmaker(engine, expire_on_commit=False),
                     }
                     try:
-                        await execute_comic_job(isolated_context, job_id)
+                        await run_claimed(isolated_context, job_id, execute_comic_job)
                     finally:
                         await engine.dispose()
 
@@ -416,7 +425,7 @@ async def worker_startup(ctx: dict[str, Any]) -> None:
     engine = database_engine(settings.DATABASE_URL)
     ctx["settings"] = settings
     ctx["engine"] = engine
-    ctx["wechat_subscribe_client"] = httpx.AsyncClient()
+    ctx["wechat_subscribe_client"] = httpx.AsyncClient(limits=httpx.Limits(max_connections=100, max_keepalive_connections=20))
     ctx["session_factory"] = async_sessionmaker(engine, expire_on_commit=False)
     ctx["storage"] = StorageService(settings)
     ctx["storyboard_agent"] = StoryboardAgent(app_settings=settings)

@@ -81,7 +81,8 @@ async def process_recording(app, row_id: str) -> None:
                     if not app.state.asr_service.supports_real_transcription:
                         raise ApiError(503, "asr_not_configured", "尚未配置真实语音识别")
                     audio = await asyncio.to_thread(Path(row.audio_path).read_bytes)
-                    transcript = await app.state.asr_service.transcribe(audio, filename="hardware.wav")
+                    from voonie.backend.app.services.burst import transcribe
+                    transcript = await transcribe(app, row.user_id, audio, filename="hardware.wav")
                     if not transcript.strip() or len(transcript) > 20000:
                         raise ValueError("invalid transcript")
                     # Review both original and any automated cleanup. Ambiguous
@@ -117,14 +118,17 @@ async def process_recording(app, row_id: str) -> None:
                 await db.rollback()
                 row = await db.get(HardwareRecording, row_id)
                 if row:
-                    row.state = "failed"; row.lease_until = None
+                    # Admission can fail before any provider call. Only this
+                    # case is safe to defer to the next hardware recovery scan.
+                    row.state = "queued" if isinstance(exc, ApiError) and exc.code == "asr_busy" and getattr(exc, "before_provider", False) else "failed"
+                    row.lease_until = None
                     row.error = exc.code if isinstance(exc, ApiError) else "processing_failed"
                     await db.commit()
                 logger.warning("Hardware recording processing failed: %s", type(exc).__name__)
 
 
 def enqueue_recording(app, row_id: str) -> None:
-    if row_id in app.state.hardware_inflight:
+    if row_id in app.state.hardware_inflight or len(app.state.hardware_inflight) >= 9:
         return
     app.state.hardware_inflight.add(row_id)
     task = asyncio.create_task(process_recording(app, row_id))

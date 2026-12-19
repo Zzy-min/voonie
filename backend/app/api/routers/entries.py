@@ -167,6 +167,7 @@ async def create_voice_entry(
         )
 
     suffix = Path(audio_file.filename or "voice.bin").suffix.lower() or ".bin"
+    retained = False
     temp_path = request.app.state.settings.TEMP_MEDIA_DIR / f"voice_{uuid.uuid4().hex}{suffix}"
     size = 0
     reserved = False
@@ -180,7 +181,8 @@ async def create_voice_entry(
         timings[stage] = round((now - checkpoint) * 1000, 1)
         checkpoint = now
     try:
-        with temp_path.open("wb") as output:
+        import os
+        with os.fdopen(os.open(temp_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os,"O_BINARY",0), 0o600), "wb") as output:
             while chunk := await audio_file.read(1024 * 1024):
                 size += len(chunk)
                 if size > request.app.state.settings.MAX_AUDIO_BYTES:
@@ -205,6 +207,11 @@ async def create_voice_entry(
         if not is_within_audio_duration_limit(duration, request.app.state.settings.MAX_AUDIO_SECONDS):
             raise ApiError(413, "audio_too_long", "Audio duration exceeds the configured limit")
         mark("metadata")
+        from voonie.backend.app.services import voice_queue
+        prefer = request.headers.get("prefer", "").lower().split(",")
+        deferred = "respond-async" in {x.strip() for x in prefer} or (
+            request.headers.get("x-voling-async") == "1" and
+            duration > float(os.getenv("VOLING_ASYNC_SECONDS","30")))
 
         source_hash = source_fingerprint("voice", content_hasher.hexdigest(), entry_date, timezone_name)
         existing = await db.scalar(
@@ -212,6 +219,13 @@ async def create_voice_entry(
         )
         if existing is not None:
             if existing.status == "processing":
+                if existing.audio_key and existing.event_json.get("_voice_phase"):
+                    if existing.event_json.get("_source_hash") != source_hash:
+                        raise ApiError(409, "idempotency_conflict", "录音标识冲突")
+                    if not deferred:
+                        raise ApiError(409, "entry_processing", "语音处理中")
+                    response.status_code = 202
+                    return serialize(existing)
                 lease = existing.audio_delete_after
                 now = datetime.now(timezone.utc)
                 if lease is not None and lease.tzinfo is None:
@@ -231,6 +245,10 @@ async def create_voice_entry(
             input_type="voice", redacted_text="", event_json={"_source_hash": source_hash}, status="processing",
             audio_delete_after=datetime.now(timezone.utc) + timedelta(minutes=15),
         )
+        if deferred:
+            await voice_queue.capacity(db)
+            placeholder.audio_key = temp_path.name
+            placeholder.event_json = {"_source_hash": source_hash, "_voice_phase":"queued"}
         db.add(placeholder)
         try:
             await db.commit()
@@ -244,11 +262,19 @@ async def create_voice_entry(
             if winner.redacted_text:
                 return serialize(winner)
             raise ApiError(409, "entry_processing", "The matching voice entry is still being transcribed")
+        if deferred:
+            retained = True
+            voice_queue.schedule(request.app, placeholder.id)
+            response.status_code = 202
+            response.headers["Location"] = f"{request.app.state.settings.API_PREFIX}/entries/{placeholder.id}"
+            response.headers["Retry-After"] = "2"
+            return serialize(placeholder)
         await db.refresh(placeholder)
         reserved = True
         audio_bytes = await asyncio.to_thread(temp_path.read_bytes)
         mark("reserve")
-        audio = await request.app.state.asr_service.transcribe(audio_bytes, filename=audio_file.filename or temp_path.name)
+        from voonie.backend.app.services.burst import transcribe
+        audio = await transcribe(request.app, current_user.id, audio_bytes, filename=audio_file.filename or temp_path.name)
         mark("asr")
         await review_text(request, current_user, audio)
         mark("review")
@@ -264,7 +290,7 @@ async def create_voice_entry(
         mark("save")
         response.headers["Server-Timing"] = ", ".join(f"{stage};dur={ms}" for stage, ms in timings.items())
         return serialize(placeholder)
-    except Exception:
+    except (Exception, asyncio.CancelledError):
         if reserved and placeholder.status == "processing":
             await db.delete(placeholder)
             await db.commit()
@@ -274,7 +300,8 @@ async def create_voice_entry(
         logging.getLogger("uvicorn.error").info(
             "voice_processing ms=%.1f stages=%s", (perf_counter() - started) * 1000, timings
         )
-        temp_path.unlink(missing_ok=True)
+        if not retained:
+            temp_path.unlink(missing_ok=True)
 
 
 @router.get("", response_model=EntryListResponse)
@@ -327,6 +354,8 @@ async def update_entry(
     db: AsyncSession = Depends(get_db),
 ):
     entry = await owned_entry(db, entry_id, current_user.id)
+    if entry.status == "processing":
+        raise ApiError(409,"entry_processing","语音处理中")
     changes = body.model_dump(exclude_unset=True)
     if "text" in changes:
         await review_text(request, current_user, changes["text"])

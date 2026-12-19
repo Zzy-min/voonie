@@ -1,0 +1,35 @@
+[Unit]
+Description=Voling isolated media compute
+After=local-fs.target
+
+[Service]
+Type=simple
+User=volingworker
+Group=volingrelay
+RuntimeDirectory=voling-compute
+RuntimeDirectoryMode=0750
+Environment=DECODER=/opt/voling-compute/ffmpeg
+ExecStart=/usr/bin/python3 -IB /opt/voling-compute/node.py
+Restart=on-failure
+RestartSec=5
+CPUQuota=120%
+MemoryHigh=320M
+MemoryMax=448M
+MemorySwapMax=0
+TasksMax=64
+LimitCORE=0
+Nice=5
+PrivateNetwork=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+InaccessiblePaths=-/var/backups -/opt/voling-standby -/var/lib/voling-standby
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,19 @@
+[Unit]
+Description=Voling primary node monitor (health, queues, breakers, resources)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Seoul primary: app and deploy scripts live under /opt/sites/vonnie.xyz
+# (same BASE as deploy_app.py / backup.py). Install the whole
+# deploy/optimization-20261018 directory there (check_server.py imports
+# voling_alert.py from the same directory).
+ExecStart=/usr/bin/python3 /opt/sites/vonnie.xyz/deploy/optimization-20261018/check_server.py
+# Environment is provided by /etc/voling-monitor.env:
+#   VOLING_METRICS_TOKEN=...      (token for /internal/metrics)
+#   VOLING_ALERT_WEBHOOK=...      (Feishu / WeCom robot URL, optional)
+#   VOLING_ALERT_FORMAT=feishu    (generic | feishu | wecom)
+# Defaults already point at the direct backend address http://172.17.0.1:18390
+# (public Caddy only proxies /health* /api/* /media/*).
+EnvironmentFile=-/etc/voling-monitor.env

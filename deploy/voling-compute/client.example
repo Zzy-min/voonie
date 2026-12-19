@@ -1,0 +1,18 @@
+Host voling-compute
+    HostName REPLACE_WITH_BEIJING_HOST
+    User volingrelay
+    IdentityFile /etc/voling-compute/relay
+    UserKnownHostsFile /etc/voling-compute/known_hosts
+    StrictHostKeyChecking yes
+    IdentitiesOnly yes
+    BatchMode yes
+    ConnectTimeout 3
+    ClearAllForwardings yes
+    RequestTTY no
+    UpdateHostKeys no
+    LogLevel ERROR
+    ControlMaster auto
+    ControlPath /run/voling-ssh/%C
+    ControlPersist 10m
+    ServerAliveInterval 15
+    ServerAliveCountMax 2

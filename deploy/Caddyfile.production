@@ -1,0 +1,30 @@
+xiangqiarena.com {
+	redir https://www.xiangqiarena.com{uri} permanent
+}
+
+www.xiangqiarena.com {
+	encode zstd gzip
+	reverse_proxy app:18388
+}
+
+vonnie.xyz, www.vonnie.xyz {
+	encode zstd gzip
+
+	handle /health {
+		reverse_proxy 172.17.0.1:18390
+	}
+
+	handle /api/* {
+		reverse_proxy 172.17.0.1:18390
+	}
+
+	handle /media/* {
+		reverse_proxy 172.17.0.1:18390
+	}
+
+	handle {
+		root * /srv/vonnie-xyz
+		try_files {path} /index.html
+		file_server
+	}
+}

@@ -635,7 +635,8 @@ async def generate_from_voice(
             raise HTTPException(status_code=415, detail="Audio duration metadata is invalid") from exc
         if not is_within_audio_duration_limit(duration, request.app.state.settings.MAX_AUDIO_SECONDS):
             raise HTTPException(status_code=413, detail="Audio duration exceeds the configured limit")
-        transcript = await request.app.state.asr_service.transcribe(audio, filename=audio_file.filename)
+        from voonie.backend.app.services.burst import transcribe
+        transcript = await transcribe(request.app, current_user.id, audio, filename=audio_file.filename)
     finally:
         temp_path.unlink(missing_ok=True)
     character = CharacterConfig(

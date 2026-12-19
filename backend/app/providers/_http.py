@@ -2,6 +2,7 @@ import asyncio
 from typing import Any
 
 import httpx
+from voonie.backend.app.providers.guard import circuits
 
 
 async def request_with_retry(
@@ -10,8 +11,14 @@ async def request_with_retry(
     url: str,
     *,
     attempts: int = 3,
+    provider: str = 'openai',
     **kwargs: Any,
 ) -> httpx.Response:
+    if method.upper() == "POST":
+        kwargs["follow_redirects"] = False
+        response = await circuits[provider].send(client, url, **kwargs)
+        response.raise_for_status()
+        return response
     for attempt in range(attempts):
         try:
             response = await client.request(method, url, **kwargs)

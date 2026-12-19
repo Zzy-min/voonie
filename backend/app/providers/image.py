@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import io
@@ -9,7 +10,9 @@ import httpx
 from PIL import Image, ImageDraw
 
 from voonie.backend.app.core.config import Settings
+from voonie.backend.app.core.exceptions import ApiError
 from voonie.backend.app.providers._http import request_with_retry
+from voonie.backend.app.providers.mocking import delay_seconds
 
 
 class ImagePromptRejectedError(RuntimeError):
@@ -52,6 +55,9 @@ class MockImageProvider:
         seed: int | None,
         ref_images: list[bytes] | None = None,
     ) -> bytes:
+        delay = delay_seconds("VOLING_MOCK_IMAGE_DELAY")
+        if delay:
+            await asyncio.sleep(delay)
         material = prompt.encode("utf-8") + (ref_image or b"") + b"".join(ref_images or []) + str(seed).encode("ascii")
         digest = hashlib.sha256(material).digest()
         background = tuple(210 + component % 40 for component in digest[:3])
@@ -108,6 +114,8 @@ class OpenAIImageProvider:
                     image_response = await request_with_retry(client, "GET", item["url"])
                     return image_response.content
                 raise ValueError("Image provider response contained no image data")
+            except ApiError:
+                raise
             except Exception:
                 if not self.settings.PRODUCTION:
                     return await self.mock_fallback.generate(enhanced_prompt, ref_image=ref_image, seed=seed)
@@ -173,6 +181,7 @@ class ArkImageProvider:
                     client,
                     "POST",
                     f"{self.settings.ARK_BASE_URL.rstrip('/')}/images/generations",
+                    provider="ark",
                     # A timed-out paid POST may still be generating upstream.
                     # Do not silently submit another generation request.
                     attempts=1,
@@ -203,6 +212,8 @@ class ArkImageProvider:
                     raise ImagePromptRejectedError("image_prompt_rejected") from exc
                 if not self.settings.PRODUCTION:
                     return await self.mock_fallback.generate(prompt, ref_image=ref_image, seed=seed)
+                raise
+            except ApiError:
                 raise
             except Exception:
                 if not self.settings.PRODUCTION:

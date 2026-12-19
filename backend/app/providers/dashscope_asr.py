@@ -11,6 +11,7 @@ import wave
 from time import perf_counter
 
 import httpx
+from voonie.backend.app.providers.guard import circuits
 
 from voonie.backend.app.core.config import Settings
 from voonie.backend.app.core.exceptions import ApiError
@@ -32,6 +33,12 @@ class DashScopeASRProvider:
         return f"https://{host}/api/v1/services/aigc/multimodal-generation/generation"
 
     async def _decode_pcm(self, audio: bytes) -> bytes:
+        from voonie.backend.app.services.burst import decode_node
+        node = decode_node.get()
+        if node:
+            pcm = await node.decode(audio)
+            if pcm:
+                return pcm
         ffmpeg = shutil.which("ffmpeg")
         if not ffmpeg:
             raise ApiError(503, "asr_decoder_unavailable", "服务器缺少音频解码组件")
@@ -216,7 +223,7 @@ class DashScopeASRProvider:
                             "http2.send_request_body.complete", "http2.receive_response_headers.complete"}:
                     phases[name] = round((perf_counter() - request_started) * 1000, 1)
             try:
-                response = await client.post(self.endpoint, headers=headers, json={
+                response = await circuits["dashscope"].send(client, self.endpoint, headers=headers, json={
                     "model": self.settings.DASHSCOPE_ASR_MODEL,
                     "input": {"messages": [{"role": "user", "content": [
                         {"type": "input_audio", "input_audio": {"data": data_uri}}]}]},

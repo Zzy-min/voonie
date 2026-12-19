@@ -101,6 +101,9 @@ class CharacterReference(TimestampMixin, Base):
 
 
 class Job(TimestampMixin, Base):
+    lease_id: Mapped[str | None] = mapped_column(String(40))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    paid_started: Mapped[bool | None] = mapped_column()
     __tablename__ = "jobs"
     __table_args__ = (
         UniqueConstraint("user_id", "idempotency_key", name="uq_jobs_user_idempotency_key"),

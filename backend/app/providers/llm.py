@@ -5,6 +5,7 @@ from typing import Protocol
 import httpx
 
 from voonie.backend.app.core.config import Settings
+from voonie.backend.app.core.exceptions import ApiError
 from voonie.backend.app.providers._http import request_with_retry
 
 
@@ -181,6 +182,7 @@ class DeepSeekLLMProvider:
                     client,
                     "POST",
                     f"{self.settings.DEEPSEEK_BASE_URL.rstrip('/')}/chat/completions",
+                    provider="deepseek",
                     headers={"Authorization": f"Bearer {self.settings.DEEPSEEK_API_KEY}"},
                     json={
                         "model": self.settings.DEEPSEEK_MODEL,
@@ -190,6 +192,8 @@ class DeepSeekLLMProvider:
                     },
                 )
                 return json.loads(response.json()["choices"][0]["message"]["content"])
+            except ApiError:
+                raise
             except Exception:
                 if not self.settings.PRODUCTION:
                     return await self.mock_fallback.complete_json(system, user)

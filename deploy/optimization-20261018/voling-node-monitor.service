@@ -1,0 +1,15 @@
+[Unit]
+Description=Voling compute node (Beijing) monitor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Beijing compute node: node.py and friends live in /opt/voling-compute
+# (see voling-compute.service). Install check_node.py TOGETHER WITH
+# check_server.py and voling_alert.py into /opt/voling-compute/monitor/
+# (check_node.py imports both from the same directory).
+# Set VOLING_NODE_BACKUP_DIR in the env file to the real backup intake
+# directory on this host (repo contains no evidence of the exact path).
+ExecStart=/usr/bin/python3 /opt/voling-compute/monitor/check_node.py
+EnvironmentFile=-/etc/voling-node-monitor.env

@@ -1,4 +1,5 @@
 import asyncio
+from voonie.backend.app.services.burst import admit_comic
 import json
 
 from fastapi import APIRouter, Body, Depends, Header, Request, status
@@ -27,12 +28,17 @@ from voonie.backend.app.workers.comic_job import run_inline_comic_job
 
 router = APIRouter(prefix="/jobs", tags=["Jobs"])
 _JOB_EVENT_SUBSCRIBERS: dict[str, set[asyncio.Event]] = {}
+_EVENT_LOOPS = {}
 
 
 def notify_job_event(job_id: str) -> None:
     """Wake any in-process SSE listener waiting on job_id."""
     for event in list(_JOB_EVENT_SUBSCRIBERS.get(job_id, ())):
-        event.set()
+        loop = _EVENT_LOOPS.get(event)
+        if loop and not loop.is_closed():
+            loop.call_soon_threadsafe(event.set)
+        elif not loop:
+            event.set()
 
 
 def serialize_job(job: Job) -> JobStatusResponse:
@@ -104,6 +110,13 @@ async def retry_failed_job(
 ) -> JobQueuedResponse:
     if job.status not in {"failed", "cancelled"}:
         return JobQueuedResponse(job_id=job.id)
+    await admit_comic(request, db)
+    if job.id in request.app.state.compute.comic.ids:
+        from voonie.backend.app.services.burst import busy
+        raise busy("comic")
+    await db.refresh(job)
+    if job.status not in {"failed", "cancelled"}:
+        return JobQueuedResponse(job_id=job.id)
     owner = await db.get(User, job.user_id)
     if owner is not None:
         await require_guest_generation_slot(db, owner)
@@ -126,6 +139,7 @@ async def retry_failed_job(
         context = {
             "settings": request.app.state.settings,
             "wechat_subscribe_client": getattr(request.app.state, "wechat_subscribe_client", None),
+            "queue_owner": job.user_id,
             "inline_job_semaphore": request.app.state.inline_job_semaphore,
             "session_factory": request.app.state.db_session_factory,
             "storyboard_agent": request.app.state.storyboard_agent,
@@ -189,6 +203,7 @@ async def enqueue_comic_job(
                     miniprogram_state=payload.get("miniprogram_state"),
                 )
             return JobQueuedResponse(job_id=existing.id)
+    await admit_comic(request, db)
     await request.app.state.rate_limiter.consume(
         db,
         user_id,
@@ -228,6 +243,7 @@ async def enqueue_comic_job(
         context = {
             "settings": request.app.state.settings,
             "wechat_subscribe_client": getattr(request.app.state, "wechat_subscribe_client", None),
+            "queue_owner": job.user_id,
             "inline_job_semaphore": request.app.state.inline_job_semaphore,
             "session_factory": request.app.state.db_session_factory,
             "storyboard_agent": request.app.state.storyboard_agent,
@@ -369,6 +385,7 @@ async def subscribe_job_notification(
 
 @router.post("/{job_id}/cancel", response_model=JobStatusResponse)
 async def cancel_job(
+    request: Request,
     job_id: str,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -396,6 +413,8 @@ async def cancel_job(
             )
     await db.commit()
     db.expire_all()
+    if cancelled.rowcount:
+        request.app.state.compute.comic.discard(job_id)
     notify_job_event(job_id)
     return serialize_job(await owned_job(db, job_id, user_id))
 
@@ -413,6 +432,7 @@ async def job_events(
         event = asyncio.Event()
         subscribers = _JOB_EVENT_SUBSCRIBERS.setdefault(job_id, set())
         subscribers.add(event)
+        _EVENT_LOOPS[event] = asyncio.get_running_loop()
         previous = None
         try:
             while True:
@@ -436,6 +456,7 @@ async def job_events(
                 except asyncio.TimeoutError:
                     pass
         finally:
+            _EVENT_LOOPS.pop(event, None)
             subscribers.discard(event)
             if not subscribers:
                 _JOB_EVENT_SUBSCRIBERS.pop(job_id, None)

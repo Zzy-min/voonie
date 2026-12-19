@@ -123,6 +123,8 @@ async def process_hardware_comic(app, row_id: str) -> None:
                                              idempotency_key=idempotency_key)
             except Exception as exc:
                 await db.rollback()
+                if isinstance(exc, ApiError) and exc.code == "comic_busy":
+                    return  # recovery scan retries admission, never paid work
                 fresh = await db.get(DiaryEntry, entry_id)
                 if fresh is not None:
                     metadata = dict(fresh.event_json)

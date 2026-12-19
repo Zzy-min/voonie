@@ -13,7 +13,7 @@ async def execute_panel_retry_job(context: dict, job_id: str) -> None:
     session_factory = context["session_factory"]
     async with session_factory() as session:
         claimed = await session.execute(
-            update(Job).where(Job.id == job_id, Job.status == "queued")
+            update(Job).where(Job.id == job_id, ((Job.status == "running") & (Job.lease_id == context["lease_id"])) if context.get("lease_id") else Job.status == "queued")
             .values(status="running", stage="rendering", progress=0.3)
         )
         await session.commit()

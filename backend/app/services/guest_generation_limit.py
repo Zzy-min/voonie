@@ -1,5 +1,7 @@
 """Atomic admission control for the two successful guest diaries."""
 
+import os
+
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -7,7 +9,10 @@ from voonie.backend.app.core.exceptions import ApiError
 from voonie.backend.app.db.models import GuestDeviceQuota, Job, User
 
 
-GUEST_GENERATION_LIMIT = 2
+# Default preserves the product rule (two trial generations per guest).
+# Isolated load-test instances raise it via VOLING_GUEST_GENERATION_LIMIT so
+# device-account VUs do not hit the trial quota and pollute the results.
+GUEST_GENERATION_LIMIT = int(os.getenv("VOLING_GUEST_GENERATION_LIMIT", "2"))
 GUEST_GENERATION_JOB_TYPES = ("comic", "storybook")
 
 

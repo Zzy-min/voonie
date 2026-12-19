@@ -56,7 +56,7 @@ def test_startup_recovery_marks_interrupted_jobs_retryable_and_restores_daily_di
             running_id, queued_id, done_id, daily_id = running.id, queued.id, done.id, daily.id
 
         recovered = await recover_interrupted_jobs(session_factory)
-        assert recovered == 2
+        assert recovered == 1
 
         async with session_factory() as session:
             recovered_job = await session.get(Job, running_id)
@@ -64,14 +64,14 @@ def test_startup_recovery_marks_interrupted_jobs_retryable_and_restores_daily_di
             assert recovered_job.stage == "failed"
             assert recovered_job.error == "worker_interrupted"
             assert recovered_job.finished_at is not None
-            assert (await session.get(Job, queued_id)).status == "failed"
+            assert (await session.get(Job, queued_id)).status == "queued"
             assert (await session.get(Job, done_id)).status == "done"
             assert (await session.get(DailyDiary, daily_id)).status == "ready"
 
             interrupted = list((await session.scalars(
                 select(Job).where(Job.error == "worker_interrupted")
             )).all())
-            assert {item.id for item in interrupted} == {running_id, queued_id}
+            assert {item.id for item in interrupted} == {running_id}
 
         await engine.dispose()
 

@@ -108,7 +108,10 @@ class ImageGenService:
         provider_started = time.perf_counter()
         attempts = 1
         try:
-            image_bytes = await self.provider.generate(full_prompt, **provider_options)
+            channel = getattr(self, "channel", None)
+            image_bytes = await channel.generate(self.provider, full_prompt, provider_options) if channel else None
+            if image_bytes is None:
+                image_bytes = await self.provider.generate(full_prompt, **provider_options)
         except ImagePromptRejectedError:
             attempts += 1
             full_prompt = build_panel_prompt(
@@ -127,15 +130,21 @@ class ImageGenService:
             int((time.perf_counter() - provider_started) * 1000), attempts,
         )
         fit_started = time.perf_counter()
-        image_bytes = await asyncio.to_thread(self._fit_without_crop, image_bytes, aspect_ratio)
+        thumb = None
+        if hasattr(self.storage, "cache_thumbnail"):
+            image_bytes, thumb = await asyncio.to_thread(self._fit_without_crop, image_bytes, aspect_ratio, True)
+        else:
+            image_bytes = await asyncio.to_thread(self._fit_without_crop, image_bytes, aspect_ratio)
         logging.getLogger("uvicorn.error").info("diary_image_fit_ms=%d", int((time.perf_counter() - fit_started) * 1000))
         # Generated output is subject to the image provider's own safeguards.
         # User-supplied images are handled separately at their upload endpoints.
         path = await asyncio.to_thread(self.storage.save_bytes, image_bytes, suffix=".png")
+        if thumb is not None:
+            await asyncio.to_thread(self.storage.cache_thumbnail, path, thumb)
         return path, full_prompt
 
     @staticmethod
-    def _fit_without_crop(image_bytes: bytes, aspect_ratio: str) -> bytes:
+    def _fit_without_crop(image_bytes: bytes, aspect_ratio: str, thumbnail=False):
         """Normalize output dimensions without removing any generated content."""
         sizes = {"1:1": (1024, 1024), "4:3": (1024, 768), "3:4": (768, 1024)}
         target = sizes.get(aspect_ratio, sizes["4:3"])
@@ -148,6 +157,8 @@ class ImageGenService:
             canvas.paste(image, (left, top))
             output = io.BytesIO()
             canvas.save(output, format="PNG", compress_level=1)
+            if thumbnail:
+                return output.getvalue(), StorageService.encode_thumbnail(canvas)
             return output.getvalue()
 
 image_gen_service = ImageGenService()

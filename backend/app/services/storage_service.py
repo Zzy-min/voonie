@@ -22,20 +22,36 @@ class StorageService:
         base_url = self.settings.MEDIA_PUBLIC_BASE.rstrip("/")
         return f"{base_url}/media/{path.name}"
 
-    def thumbnail(self, path: Path) -> bytes:
-        from PIL import Image
-
+    def cached_thumbnail(self, path: Path) -> bytes | None:
         cache_path = path.with_name(f"{path.stem}_thumb.jpg")
         try:
             if cache_path.is_file() and cache_path.stat().st_mtime >= path.stat().st_mtime:
                 return cache_path.read_bytes()
         except OSError:
             pass
+        return None
+
+    def thumbnail(self, path: Path) -> bytes:
+        from PIL import Image
+        data = self.cached_thumbnail(path)
+        if data is not None:
+            return data
         with Image.open(path) as image:
+            data = self.encode_thumbnail(image)
+        self.cache_thumbnail(path, data)
+        return data
+
+    @staticmethod
+    def encode_thumbnail(source):
+        from PIL import Image
+        with source.copy() as image:
             image.thumbnail((480, 480), Image.Resampling.LANCZOS)
             output = io.BytesIO()
             image.convert("RGB").save(output, format="JPEG", quality=78)
-            data = output.getvalue()
+            return output.getvalue()
+
+    def cache_thumbnail(self, path: Path, data: bytes) -> None:
+        cache_path = path.with_name(f"{path.stem}_thumb.jpg")
         try:
             tmp_path = cache_path.with_suffix(f".{uuid.uuid4().hex}.jpg.tmp")
             try:
@@ -45,7 +61,6 @@ class StorageService:
                 tmp_path.unlink(missing_ok=True)
         except OSError:
             pass
-        return data
 
     def delete(self, file_path: str | Path | None) -> bool:
         if not file_path:

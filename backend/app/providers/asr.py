@@ -13,6 +13,7 @@ import httpx
 from voonie.backend.app.core.config import Settings
 from voonie.backend.app.core.exceptions import ApiError
 from voonie.backend.app.providers._http import request_with_retry
+from voonie.backend.app.providers.mocking import delay_seconds
 
 
 class ASRProvider(Protocol):
@@ -26,6 +27,9 @@ class MockASRProvider:
     supports_real_transcription = False
 
     async def transcribe(self, audio: bytes, filename: str) -> str:
+        delay = delay_seconds("VOLING_MOCK_ASR_DELAY")
+        if delay:
+            await asyncio.sleep(delay)
         return "今天下班后去附近的小公园散步，看到夕阳很温柔，心情变得特别轻松治愈。"
 
 

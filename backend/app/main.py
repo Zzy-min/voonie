@@ -1,4 +1,5 @@
 import asyncio
+from voonie.backend.app.services.burst import Compute
 import json
 import logging
 import time
@@ -19,11 +20,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from voonie.backend.app.db.engine import database_engine
 
-from voonie.backend.app.api.routers import auth, entries, health, jobs
+from voonie.backend.app.api.routers import auth, entries, health, jobs, metrics as metrics_router
 from voonie.backend.app.api.deps import TEST_USER_ID, get_current_user
 from voonie.backend.app.core.config import Settings, settings
 from voonie.backend.app.core.exceptions import ApiError, register_exception_handlers
 from voonie.backend.app.routers import diary_router, pet_router
+from voonie.backend.app.services.metrics import StatusWindow
 from voonie.backend.app.services.comic_composer import ComicComposer
 from voonie.backend.app.services.image_gen_service import ImageGenService
 from voonie.backend.app.services.storage_service import StorageService
@@ -60,14 +62,28 @@ def build_lifespan(app_settings: Settings):
                     "Recovered %s interrupted inline jobs after process restart",
                     recovered_jobs,
                 )
-        http_client = httpx.AsyncClient()
+        http_client = httpx.AsyncClient(limits=httpx.Limits(max_connections=100, max_keepalive_connections=20))
         app.state.http_client = http_client
         app.state.wechat_subscribe_client = http_client
+        from voonie.backend.app.services import voice_queue
+        app.state.voice_pending = set()
+        app.state.voice_workers = asyncio.Semaphore(3)
         hardware_recovery = None
         if app_settings.HARDWARE_ENABLED:
             from voonie.backend.app.services.hardware import recovery_loop
             hardware_recovery = asyncio.create_task(recovery_loop(app))
         app.state.content_review = ContentReview(app_settings, http_client)
+        import os
+        worker_server = None
+        if os.getenv("VOLING_WORKER_SOCKET") and os.getenv("VOLING_WORKER_PERCENT","0") != "0":
+            from voonie.backend.app.services.panel_channel import Channel
+            channel = Channel(os.environ["VOLING_WORKER_TOKEN"],int(os.environ["VOLING_WORKER_PERCENT"]))
+            worker_server = await channel.serve(os.environ["VOLING_WORKER_SOCKET"])
+            app.state.image_service.channel = channel
+        await voice_queue.recover(app)
+        if app_settings.ARQ_INLINE:
+            from voonie.backend.app.services.leases import resume
+            await resume(app)
         if not app_settings.ARQ_INLINE:
             try:
                 redis_settings = RedisSettings.from_dsn(app_settings.REDIS_URL)
@@ -86,6 +102,9 @@ def build_lifespan(app_settings: Settings):
                 await asyncio.gather(hardware_recovery, return_exceptions=True)
             if app.state.inline_tasks:
                 await asyncio.gather(*app.state.inline_tasks, return_exceptions=True)
+            if worker_server:
+                worker_server.close()
+                await worker_server.wait_closed()
             if app.state.arq_pool is not None:
                 await app.state.arq_pool.aclose()
             await http_client.aclose()
@@ -113,7 +132,9 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     from voonie.backend.app.services.hardware_body_limit import HardwareBodyLimit
     app.add_middleware(HardwareBodyLimit, path=f"{app_settings.API_PREFIX}/hardware/recordings",
                        max_bytes=min(app_settings.MAX_AUDIO_BYTES, 4_000_000) + 16384)
-    app.state.inline_job_semaphore = asyncio.Semaphore(app_settings.INLINE_JOB_CONCURRENCY)
+    app.state.compute = Compute(app_settings)
+    app.state.status_window = StatusWindow()
+    app.state.inline_job_semaphore = app.state.compute.comic
     app.state.storage = StorageService(app_settings)
     app.state.storyboard_agent = StoryboardAgent(app_settings=app_settings)
     app.state.image_service = ImageGenService(app_settings=app_settings, storage=app.state.storage)
@@ -166,6 +187,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
             if response is not None:
                 response.headers["X-Request-ID"] = request_id
                 response.headers["X-Trace-ID"] = trace_id
+            request.app.state.status_window.record(status_code)
             access_logger.info(json.dumps({
                 "event": "http_request",
                 "request_id": request_id,
@@ -182,6 +204,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
                 "duration_ms": round((time.perf_counter() - started) * 1000, 2),
             }, separators=(",", ":")))
     app.include_router(health.router)
+    app.include_router(metrics_router.router)
     app.include_router(auth.router, prefix=app_settings.API_PREFIX)
     app.include_router(jobs.router, prefix=app_settings.API_PREFIX)
     app.include_router(entries.router, prefix=app_settings.API_PREFIX)
@@ -221,7 +244,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         if thumbnail:
             # Ownership is checked above for every request, including thumbnails.
             try:
-                data = await asyncio.to_thread(app.state.storage.thumbnail, media_path)
+                data = await app.state.compute.thumbnail(app.state.storage, media_path, current_user.id)
             except (OSError, ValueError):
                 raise ApiError(422, "invalid_image", "This media has no image thumbnail")
             return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=300"})

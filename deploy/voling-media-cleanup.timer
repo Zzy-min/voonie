@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Voling orphan media cleanup
+
+[Timer]
+OnCalendar=*-*-* 04:20:00
+RandomizedDelaySec=10m
+Persistent=true
+Unit=voling-media-cleanup.service
+
+[Install]
+WantedBy=timers.target

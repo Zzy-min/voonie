@@ -313,8 +313,11 @@ def test_image_service_retries_rejected_prompt_without_exact_location():
         assert "天安门" not in provider.prompts[1]
         assert "abstract emotional memory illustration" in provider.prompts[1]
         assert used_prompt == provider.prompts[1]
+        cached = service.storage.cached_thumbnail(path)
+        assert cached and cached.startswith(bytes.fromhex("ffd8"))
+        assert cached == service.storage.thumbnail(path)
     finally:
-        path.unlink(missing_ok=True)
+        service.storage.delete(path)
         media_dir.rmdir()
 
 

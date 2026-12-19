@@ -341,7 +341,8 @@ async def hardware_voice_chat(
     from voonie.backend.app.services.hardware_speech import synthesize_ima
 
     try:
-        transcript = await asr.transcribe(bytes(buf), filename="chat.wav")
+        from voonie.backend.app.services.burst import transcribe
+        transcript = await transcribe(request.app, device.user_id, bytes(buf), filename="chat.wav")
         if not transcript or not transcript.strip():
             reply_text = "我好像没有听清，能再说一遍吗？"
         else:

@@ -94,7 +94,8 @@ async def retry_panel(
         "storage": request.app.state.storage,
     }
     if request.app.state.settings.ARQ_INLINE:
-        task = asyncio.create_task(execute_panel_retry_job(context, job.id))
+        from voonie.backend.app.services.leases import run_claimed
+        task = asyncio.create_task(run_claimed(context, job.id, execute_panel_retry_job))
         request.app.state.inline_tasks.add(task)
         task.add_done_callback(request.app.state.inline_tasks.discard)
     else:

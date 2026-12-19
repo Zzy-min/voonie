@@ -5,6 +5,7 @@ import re
 from urllib.parse import urlsplit
 
 import httpx
+from voonie.backend.app.providers.guard import circuits
 from PIL import Image, ImageOps
 
 from voonie.backend.app.core.config import Settings
@@ -63,7 +64,7 @@ class DashScopeImageProvider:
 
             async def execute(client: httpx.AsyncClient) -> bytes:
                 # A paid POST is issued exactly once, even on transport failure.
-                response = await client.post(
+                response = await circuits["dashscope"].send(client,
                     f"https://{host}/api/v1/services/aigc/multimodal-generation/generation",
                     headers={"Authorization": f"Bearer {self.settings.DASHSCOPE_API_KEY}"},
                     json=payload, follow_redirects=False,

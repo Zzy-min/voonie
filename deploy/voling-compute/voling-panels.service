@@ -1,0 +1,21 @@
+[Unit]
+Description=Optional Voling panel claimant
+After=network-online.target
+[Service]
+User=volingpanels
+WorkingDirectory=/opt/voling-panels
+EnvironmentFile=/etc/voling-panels.env
+ExecStart=/opt/voling-panels/venv/bin/python -B /opt/voling-panels/voonie/deploy/voling-compute/worker.py
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+MemoryMax=448M
+MemorySwapMax=0
+LimitCORE=0
+CPUQuota=120%
+TimeoutStopSec=125
+Restart=on-failure
+RestartSec=10
+[Install]
+WantedBy=multi-user.target
