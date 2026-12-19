@@ -57,3 +57,12 @@ Thumbs.db
 
 # One-time authentication artifacts
 docs/plans/feishu-auth-qr.png
+
+# Local-only work artifacts (kept on disk, never committed)
+deploy/artifacts/
+outputs/
+work/
+miniprogram/qa-evidence/
+backend/test-results/
+.codex-Caddyfile*
+
