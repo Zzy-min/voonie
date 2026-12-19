@@ -26,11 +26,29 @@ Page({
     shareAuthor: "",
   },
 
+  requestedId: "",
+  requestVersion: 0,
+  takeDiaryTarget() {
+    const state = getApp<any>()?.globalData?.agentHandoffState;
+    const pageId = typeof this.getPageId === "function" ? this.getPageId() : undefined;
+    return state?.take(pageId, "pages/diary/index");
+  },
+  consumeAgentHandoff() {
+    if (this.data.readOnly) return;
+    const target = this.takeDiaryTarget();
+    if (!target || (target.id && target.id === this.requestedId && !this.data.failed)) return;
+    if (target.id || target.date) {
+      this.requestVersion++;
+      this.renderRevision++;
+      wx.redirectTo({ url: target.date ? `/pages/calendar/index?date=${target.date}&fromAgent=1` : target.url });
+    }
+  },
+  onReady() { this.consumeAgentHandoff(); },
   renderScope: "",
   renderRevision: 0,
   _previewingImage: false as boolean,
   stopDiaryUpdates: null as null | (() => void),
-  onUnload() { this.renderRevision += 1; this.stopDiaryUpdates?.(); },
+  onUnload() { this.requestVersion++; this.renderRevision += 1; this.stopDiaryUpdates?.(); },
 
   async onLoad(options: Record<string, string | undefined>) {
     this.stopDiaryUpdates = subscribeDiaryUpdates((id) => {
@@ -52,7 +70,19 @@ Page({
       loading: true,
     });
 
-    const diaryId = options.id;
+    const target = options.shareId ? null : this.takeDiaryTarget();
+    const requestedDate = target?.date || (options.fromAgent === "1" ? options.date : "");
+    if (requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate)) {
+      wx.redirectTo({ url: `/pages/calendar/index?date=${requestedDate}&fromAgent=1` });
+      return;
+    }
+    const diaryId = target?.id || options.id;
+    this.requestedId = diaryId || "";
+    const version = ++this.requestVersion;
+    if (!options.shareId && (target || options.fromAgent === "1") && (!diaryId || diaryId === "latest")) {
+      this.setData({ loading: false, failed: true });
+      return;
+    }
     const shareId = options.shareId || "";
     if (shareId && !COMMUNITY_ENABLED) {
       wx.reLaunch({ url: "/pages/index/index" });
@@ -72,11 +102,12 @@ Page({
       }
       if (diaryId && diaryId !== "latest") {
         const detail = await getDiaryDetail(diaryId);
-        await this.renderDiary(detail);
+        if (version === this.requestVersion) await this.renderDiary(detail);
         return;
       }
       // 获取最新日记
       const list = await listDiaries();
+      if (version !== this.requestVersion) return;
       const safeList = Array.isArray(list) ? list : [];
       if (safeList.length > 0) {
         await this.renderDiary(safeList[0]);
@@ -84,6 +115,7 @@ Page({
         this.setData({ loading: false, failed: false, diary: null });
       }
     } catch (e) {
+      if (version !== this.requestVersion) return;
       console.warn("Fetch diary failed:", e);
       // 不再用假数据兜底：展示加载失败可重试
       this.setData({ loading: false, failed: true, diary: null });
@@ -146,7 +178,11 @@ Page({
 
   async loadDiaryImage(key: string, version?: number, force = false) {
     version ??= this.renderRevision;
-    const scope = getSessionScope();
+    let scope = getSessionScope();
+    if (!scope) {
+      try { await getApp<any>()?.initSession?.(); } catch {}
+      scope = getSessionScope();
+    }
     const index = this.data.contentBlocks.findIndex((block) => block.key === key);
     const block = this.data.contentBlocks[index];
     if (!block?.sourceUrl) return;
@@ -180,7 +216,11 @@ Page({
       }
       return;
     }
-    wx.redirectTo({ url: "/pages/diary/index?id=latest" });
+    if (!this.requestedId) {
+      wx.redirectTo({ url: "/pages/calendar/index" });
+      return;
+    }
+    wx.redirectTo({ url: `/pages/diary/index?id=${encodeURIComponent(this.requestedId)}` });
   },
 
   onPreviewImage(e?: WechatMiniprogram.BaseEvent) {
@@ -230,6 +270,7 @@ Page({
   },
 
   async onShow() {
+    this.consumeAgentHandoff();
     if (this._previewingImage) {
       this._previewingImage = false;
       return;

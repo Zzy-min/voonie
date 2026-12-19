@@ -285,3 +285,21 @@
 .subscribe-tip-btn.subscribed {
   color: #6E8F6B;
 }
+.completed-open-btn {
+  width: 100%;
+  height: 84rpx;
+  margin-top: 8rpx;
+  border: 0;
+  border-radius: 18rpx;
+  background: #E8A74C;
+  color: #3E3026;
+  font-size: 28rpx;
+  font-weight: 600;
+  line-height: 84rpx;
+}
+.completed-open-btn::after {
+  border: 0;
+}
+
+.generation-header .sub-title { display:block; overflow-wrap:anywhere; }
+.generation-header .job-number { font-size:22rpx; word-break:break-all; }

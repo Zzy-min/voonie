@@ -27,6 +27,13 @@
 .official-name { color: #3e3026; font-size: 28rpx; font-weight: 650; }
 .official-tagline { margin-top: 8rpx; display: block; color: #7c6a5c; font-size: 22rpx; line-height: 1.45; }
 .official-scene { margin-top: 7rpx; display: block; color: #a89789; font-size: 19rpx; line-height: 1.45; }
+.style-heading { margin-top: 34rpx !important; padding-top: 24rpx; border-top: 1rpx solid #eee3d5; }
+.style-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14rpx; }
+.style-card { min-width: 0; padding: 16rpx 18rpx; border: 1rpx solid #eee3d5; border-radius: 18rpx; background: #fffdf8; box-sizing: border-box; }
+.style-card.active { border-color: #e8a74c; background: #fff6e7; }
+.style-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8rpx; }
+.style-card-name { color: #3e3026; font-size: 25rpx; font-weight: 600; }
+.style-card-desc { display: block; margin-top: 6rpx; color: #7c6a5c; font-size: 20rpx; line-height: 1.4; }
 .custom-heading { margin-top: 40rpx !important; padding-top: 28rpx; border-top: 1rpx solid #eee3d5; }
 .create-section { padding-bottom: 36rpx; border-bottom: 1rpx solid #eee3d5; }
 .create-hint { display: block; margin-top: 8rpx; color: #7c6a5c; font-size: 21rpx; line-height: 1.6; }

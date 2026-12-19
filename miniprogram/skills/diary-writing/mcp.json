@@ -47,6 +47,7 @@
             "type": "string",
             "description": "用户明确指定的真实YYYY-MM-DD日期，可省略"
           },
+          "time": { "type": "string", "description": "用户明确指定的北京时间 HH:mm，必须同时提供 date，例如晚上8点传 20:00" },
           "imagePath": {
             "type": "string",
             "format": "image",

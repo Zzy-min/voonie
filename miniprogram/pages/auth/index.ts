@@ -1,6 +1,7 @@
 // pages/auth/index.ts
 import { bindPhoneIdentity, getCurrentUser, loginUser, registerUser, loginWithWeChatCode } from "../../utils/api";
 import { enableHomeShareMenu, homeShareHandlers } from "../../utils/homeShare";
+import { ensurePrivacyAuthorized } from "../../utils/privacy";
 
 const { parseHandoff } = require("../../utils/agent-handoff");
 
@@ -135,6 +136,11 @@ Page({
       wx.showToast({ title: "请先勾选同意协议", icon: "none" });
       return;
     }
+    const privacyOk = await ensurePrivacyAuthorized();
+    if (!privacyOk) {
+      wx.showToast({ title: "请先同意隐私保护指引", icon: "none" });
+      return;
+    }
 
     if (this.data.authAction) return;
     this.setData({ authAction: "wechat" });
@@ -222,6 +228,11 @@ Page({
   async onSubmit() {
     if (!this.data.agreed) {
       wx.showToast({ title: "请先勾选同意协议", icon: "none" });
+      return;
+    }
+    const privacyOk = await ensurePrivacyAuthorized();
+    if (!privacyOk) {
+      wx.showToast({ title: "请先同意隐私保护指引", icon: "none" });
       return;
     }
 

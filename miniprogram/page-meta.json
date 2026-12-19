@@ -3,7 +3,7 @@
     {
       "path": "pages/calendar/index",
       "name": "回忆日历",
-      "description": "在小程序内查看当前账号指定日期的日记和心情记录。仅提供页面入口，不向 AI 返回日记正文，不代表已找到记录。"
+      "description": "在小程序内查看当前账号指定日期的日记，或查看最近 1 至 90 天的记录篇数、活跃天数与心情占比。仅提供页面入口，不向 AI 返回日记正文，不代表已找到记录。"
     },
     {
       "path": "pages/auth/index",
@@ -13,7 +13,7 @@
     {
       "path": "pages/record/index",
       "name": "写日记",
-      "description": "填写文字或录音记录日常经历，核对后可保存、整理生成日记；生成须用户亲自确认"
+      "description": "按指定日期和北京时间预填文字草稿或录音记录日常经历，核对后可保存、整理生成日记；生成须用户亲自确认"
     },
     {
       "path": "pages/bookshelf/index",
@@ -43,7 +43,7 @@
     {
       "path": "pages/generation/index",
       "name": "绘本生成进度页",
-      "description": "查看当前绘本异步生成进度、订阅完成通知并支持失败重试"
+      "description": "按任务编号查看绘本画风、比例和实际生成进度、订阅完成通知并支持失败重试"
     }
   ]
 }

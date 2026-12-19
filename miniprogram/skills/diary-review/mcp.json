@@ -2,7 +2,7 @@
   "apis": [
     {
       "name": "openDiaryReview",
-      "description": "回顾日记与查看心情记录的页面入口。仅当用户要求打开回忆日历、某日日记或指定日期/近期心情记录页面时调用。date只可来自用户明确给出的日期；未说明日期时省略。不会检索或返回记录。",
+      "description": "仅用于打开日历或查看日期分布。看某天那篇日记用 openDiaryDetail，统计用 getMoodSummary。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -31,12 +31,60 @@
       }
     },
     {
-      "name": "openDiaryLogin",
-      "description": "仅在用户说明尚未登录、未授权或明确请求登录以查看本人记录时提供真实登录页入口。不会自动登录或同意协议；拒绝登录后不得调用。",
+      "name": "openDiaryDetail",
+      "description": "指定日期看原文或前天那篇优先使用本接口。打开单篇日记与绘本详情阅读页的入口（支持按 diaryId 或 YYYY-MM-DD 日期定位），仅返回元数据与页面链接，不在对话中输出日记正文。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "diaryId": {
+            "type": "string",
+            "description": "日记 ID（通常来自 searchDiaryEntries 返回结果）"
+          },
+          "date": {
+            "type": "string",
+            "description": "用户明确指定的 YYYY-MM-DD 日期"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "multiple",
+              "not_found",
+              "error"
+            ]
+          },
+          "diaryId": { "type": "string" },
+          "title": { "type": "string" },
+          "date": { "type": "string" },
+          "dateLabel": { "type": "string" },
+          "mood": { "type": "string" },
+          "pagePath": {
+            "type": "string",
+            "format": "page-link",
+            "x-link-text-field": "title"
+          }
+        }
+      },
+      "_meta": {
+        "ui": {
+          "pagePath": "/pages/diary/index"
+        }
+      }
+    },
+    {
+      "name": "openDiaryLogin",
+      "description": "要求登录页、自己登录或未说明方式时用 manual，返回真实登录入口，不宣称已登录。仅明确授权代登录时传 authorize，拒绝后立即停止，不再跳转。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mode": { "type": "string", "enum": ["manual", "authorize"], "description": "默认 manual，自行登录时必须使用 manual" },
           "date": {
             "type": "string",
             "description": "用户明确指定的YYYY-MM-DD日期"
@@ -49,8 +97,17 @@
           "status": {
             "type": "string",
             "enum": [
+              "authenticated",
+              "privacy_rejected",
+              "auth_required",
               "navigation_pending"
             ]
+          },
+          "title": { "type": "string" },
+          "pagePath": {
+            "type": "string",
+            "format": "page-link",
+            "x-link-text-field": "title"
           }
         }
       },
@@ -120,7 +177,7 @@
     },
     {
       "name": "getMoodSummary",
-      "description": "获取当前用户最近 N 天的脱敏情绪统计概览（记录篇数、活跃天数、主心情分布），不返回任何日记正文。",
+      "description": "获取当前用户最近 N 天的脱敏情绪统计概览（记录篇数、活跃天数、主心情占比、各心情分布，卡片直达对应周期统计），不返回任何日记正文。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -139,6 +196,8 @@
           "periodLabel": { "type": "string" },
           "entryCount": { "type": "number" },
           "activeDays": { "type": "number" },
+          "start": { "type": "string" }, "end": { "type": "string" },
+          "dominantPercent": { "type": "number" },
           "dominantMood": { "type": "string" },
           "moodDistribution": {
             "type": "array",
@@ -146,7 +205,8 @@
               "type": "object",
               "properties": {
                 "mood": { "type": "string" },
-                "count": { "type": "number" }
+                "count": { "type": "number" },
+                "percent": { "type": "number" }
               }
             }
           }

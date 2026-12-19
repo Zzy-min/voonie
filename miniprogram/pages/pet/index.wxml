@@ -12,6 +12,35 @@
       <view class="pet-status-badge"><view class="pet-status-dot" /><text>Vonnie 状态：{{petStatusLabel || '在这儿陪你'}} · {{companionStage || '初遇小狗'}}</text></view>
       <text class="pet-status-meta">{{unlockedItem ? '已解锁 ' + unlockedItem : '心情温柔 · 随时陪你聊聊'}}</text>
     </view>
+    <view wx:if="{{weeklyLetterLoading && !weeklyLetterBanner}}" class="weekly-letter-banner weekly-letter-banner--loading">
+      <text class="letter-badge">本周来信</text>
+      <text class="weekly-letter-loading-text">正在为你展开最近 {{weeklyLetterDays}} 天陪伴小结…</text>
+    </view>
+    <view wx:elif="{{weeklyLetterBanner}}" class="weekly-letter-banner">
+      <view class="letter-head">
+        <text class="letter-badge">最近 {{weeklyLetterDays}} 天来信</text>
+        <text class="letter-title">{{weeklyLetterBanner.title}}</text>
+        <text class="letter-dismiss" bindtap="onDismissWeeklyLetter">收起</text>
+      </view>
+      <view class="letter-stats">
+        <text class="letter-stat">记录 {{weeklyLetterBanner.entry_count}} 篇</text>
+        <text class="letter-stat-dot">·</text>
+        <text class="letter-stat">陪伴 {{weeklyLetterBanner.active_days}} 天</text>
+        <text class="letter-stat-dot">·</text>
+        <text class="letter-stat">主心情 {{weeklyLetterBanner.dominant_mood}}</text>
+      </view>
+      <text class="letter-body" user-select>{{weeklyLetterBanner.letter_body}}</text>
+      <view wx:if="{{weeklyLetterBanner.highlights && weeklyLetterBanner.highlights.length}}" class="letter-highlights">
+        <view class="letter-highlight-item" wx:for="{{weeklyLetterBanner.highlights}}" wx:for-item="hl" wx:key="*this">
+          <text class="letter-bullet">•</text>
+          <text class="letter-highlight-text" user-select>{{hl}}</text>
+        </view>
+      </view>
+      <view class="letter-footer">
+        <text class="letter-closing">{{weeklyLetterBanner.closing_note}}</text>
+        <view wx:if="{{weeklyLetterBanner.entry_count === 0}}" class="letter-cta" bindtap="onChipWriteDiary">去记一笔 ›</view>
+      </view>
+    </view>
     <view class="day-label">{{dateLabel}}</view>
     <view class="message vonnie-message">
       <image class="message-avatar" src="/assets/images/voonie/voonie-avatar.png" mode="aspectFill" />

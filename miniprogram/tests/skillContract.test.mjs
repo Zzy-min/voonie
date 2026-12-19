@@ -348,6 +348,24 @@ test("diary-generation enforces confirmed===true, sends UTC-offset entry_date, f
   const okRes = await trigger3({ text: "傍晚散步看到了很好看的晚霞", date: "2026-12-15", imagePath: "wxfile://ref1.jpg", confirmed: true });
   assert.equal(okRes.structuredContent.jobId, "job-77");
   assert.equal(okRes.structuredContent.subscribeAccepted, false);
+  assert.ok(!JSON.stringify(okRes).includes("晚霞"));
+  let owner = "user-default";
+  const progressPage = evaluationPage("generation", okEnv.wx, {
+    getSessionScope: () => owner,
+    waitForJob: (id, notify) => {
+      assert.equal(id, "job-77");
+      notify({ status: "running", stage: "rendering", progress: 0.45 });
+      return new Promise(() => {});
+    },
+  });
+  progressPage.onLoad({ fromAgent: "1", jobId: "job-77" });
+  assert.match(progressPage.data.jobPreview, /晚霞/);
+  assert.match(progressPage.data.jobFormat, /4:3.*治愈水彩/);
+  assert.equal(progressPage.data.jobStage, "绘制插图");
+  assert.equal(progressPage.data.percent, 45);
+  owner = "other";
+  progressPage.onShow();
+  assert.equal(progressPage.data.jobPreview, "");
   assert.equal(capturedEntryBody.entry_date, "2026-12-15T12:00:00+08:00");
   assert.equal(comicJobCalls, 1);
 
@@ -374,7 +392,7 @@ test("diary-generation enforces confirmed===true, sends UTC-offset entry_date, f
 test("pet-companion and character-style enforce unified auth, return avatars, and persist character/style", async () => {
   const unauthEnv = createWxEnv({ token: "", privacyAuthorized: false });
   const unauthSetChar = loadSkillApi(path.join(root, "skills/character-style"), "apis/setDefaultCharacter.ts", unauthEnv.wx);
-  const deniedChar = await unauthSetChar({ characterId: "南乔" });
+  const deniedChar = await unauthSetChar({ confirmed: true, characterId: "南乔" });
   assert.equal(deniedChar.structuredContent.status, "privacy_rejected");
   assert.equal(unauthEnv.storage.get("voling_active_character_id"), undefined);
 
@@ -409,12 +427,12 @@ test("pet-companion and character-style enforce unified auth, return avatars, an
   assert.ok(charsRes.structuredContent.characters[0].avatar.includes("/assets/images/characters/"));
 
   const setChar = loadSkillApi(path.join(root, "skills/character-style"), "apis/setDefaultCharacter.ts", env.wx);
-  const setRes = await setChar({ characterId: "南乔" });
+  const setRes = await setChar({ confirmed: true, characterId: "南乔" });
   assert.equal(setRes.structuredContent.activeCharacterId, "official:nan");
   assert.equal(env.storage.get("voling_active_character_id"), "official:nan");
 
   const setStyle = loadSkillApi(path.join(root, "skills/character-style"), "apis/setDefaultStyle.ts", env.wx);
-  const styleRes = await setStyle({ stylePreset: "复古手帐" });
+  const styleRes = await setStyle({ confirmed: true, stylePreset: "复古手帐" });
   assert.equal(styleRes.structuredContent.activeStylePreset, "retro_comic");
   assert.equal(env.storage.get("voling_default_style_preset"), "retro_comic");
 });
@@ -527,7 +545,7 @@ test("audit-2 & audit-3 fixes: account-scoped multi-draft recovery, logout clean
   // 6. setDefaultStyle accepts pages/record alias ("经典手绘") and pages/record + pages/generation wire storage/redirect/entryId
   const styleEnv = createWxEnv();
   const setStyle = loadSkillApi(path.join(root, "skills/character-style"), "apis/setDefaultStyle.ts", styleEnv.wx);
-  const aliasRes = await setStyle({ stylePreset: "经典手绘" });
+  const aliasRes = await setStyle({ confirmed: true, stylePreset: "经典手绘" });
   assert.equal(aliasRes.structuredContent.activeStylePreset, "chibi_manga");
   assert.equal(styleEnv.storage.get("voling_default_style_preset"), "chibi_manga");
 
@@ -644,30 +662,31 @@ test("audit-4 fixes: async account-switch isolation, modal cancel preserves draf
     JSON.stringify({ text: "傍晚的晚霞", ids: [], style: "retro_comic", aspect: "1:1", character: "official:xia" }),
   );
 
-  // 3. P1 Real pages/record/index.ts consumeAgentHandoff: cancelling overwrite ("保留原稿") keeps draft, confirming deletes it and restores jobKey
+  // 3. P1 Real pages/record/index.ts consumeAgentHandoff: non-blocking notice bar applies agent draft, restore puts local draft & recovery record back
   const recordSource = fs.readFileSync(path.join(root, "pages/record/index.ts"), "utf8");
   const recordJs = ts.transpileModule(recordSource, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText;
 
-  let modalConfirmNext = false;
   const pageStorage = timeoutEnv.storage;
+  let recordUser = "user-a";
   const draftWrites = new Map();
   let pageConfig = null;
   const wxPageMock = {
     getStorageSync: (k) => pageStorage.get(k) ?? "",
     setStorageSync: (k, v) => pageStorage.set(k, v),
     removeStorageSync: (k) => pageStorage.delete(k),
-    showModal: ({ success }) => success({ confirm: modalConfirmNext }),
+    showToast: () => {},
+    showModal: () => { throw new Error("consumeAgentHandoff must not show blocking wx.showModal"); },
   };
   const appMock = { globalData: { agentHandoffState: null } };
   const recordRequire = (specifier) => {
     if (specifier === "../../utils/agent-handoff") return handoff;
     if (specifier === "../../utils/api") {
       return {
-        diaryDraftKey: () => "voonie_diary_draft:user-a",
+        diaryDraftKey: () => "voonie_diary_draft:" + recordUser,
         ensureIdempotencyKey: () => "k-1",
-        getSessionScope: () => "user-a",
+        getSessionScope: () => recordUser,
         uploadVoiceFile: () => {}, polishTranscript: () => {}, confirmVoiceEntry: () => {},
         createTextEntry: () => {}, saveQuickNoteDiary: () => {}, createComicJob: () => {},
         uploadDiaryReference: () => {}, localTimezone: () => "Asia/Shanghai", nowIsoDate: () => "",
@@ -714,24 +733,47 @@ test("audit-4 fixes: async account-switch isolation, modal cancel preserves draf
     saveReferences(next) { this.data.references = next; },
   };
 
-  // First click: user taps "保留原稿" (confirm: false) -> draft stays in storage & editor keeps "原稿内容"
-  modalConfirmNext = false;
-  pageInstance.agentDraftQuery = parsedTimeout;
-  pageInstance.consumeAgentHandoff();
-  assert.equal(pageInstance.data.draftText, "原稿内容");
-  assert.ok(pageStorage.get("voling_agent_recovery_drafts:user-a")[parsedTimeout.draftId]);
-
-  // Second click: user taps "替换草稿" (confirm: true) -> editor updates, jobKey/entryId restored, draft deleted
-  modalConfirmNext = true;
+  // First handoff: non-blocking banner shows, agent draft applies immediately without wx.showModal
   pageInstance.agentDraftQuery = parsedTimeout;
   pageInstance.consumeAgentHandoff();
   assert.equal(pageInstance.data.draftText, "傍晚的晚霞");
   assert.equal(pageInstance.data.stylePreset, "retro_comic");
   assert.equal(pageInstance.data.aspectRatio, "1:1");
+  assert.equal(pageInstance.data.showAgentDraftNotice, true);
   assert.equal(pageStorage.get("voling_agent_recovery_drafts:user-a"), undefined);
   const restoredDraft = draftWrites.get("voonie_diary_draft:user-a");
   assert.equal(restoredDraft.entryId, "entry-77");
   assert.equal(restoredDraft.comicIdempotencyKey, capturedJobKey);
+
+  // User taps "恢复原稿" on the non-blocking banner -> local draft & recovery record restored
+  pageInstance.onRestoreStashedDraft();
+  assert.equal(pageInstance.data.draftText, "原稿内容");
+  assert.equal(pageInstance.data.showAgentDraftNotice, false);
+  assert.ok(pageStorage.get("voling_agent_recovery_drafts:user-a")[parsedTimeout.draftId]);
+
+  // Re-applying handoff succeeds again and deletes recovery record
+  pageInstance.agentDraftQuery = parsedTimeout;
+  pageInstance.consumeAgentHandoff();
+  assert.equal(pageInstance.data.draftText, "傍晚的晚霞");
+  assert.equal(pageStorage.get("voling_agent_recovery_drafts:user-a"), undefined);
+
+  // A stale tap can arrive after a session change, before the next onShow.
+  pageInstance.draftOwnerKey = "voonie_diary_draft:user-a";
+  const previousStash = pageInstance.stashedLocalDraft;
+  assert.ok(previousStash);
+  recordUser = "user-b";
+  pageInstance.onRestoreStashedDraft();
+  assert.equal(pageInstance.data.draftText, "");
+  assert.equal(pageInstance.stashedLocalDraft, null);
+  assert.equal(pageInstance.data.showAgentDraftNotice, false);
+  pageInstance.stashedLocalDraft = previousStash;
+  pageInstance.draftOwnerKey = "voonie_diary_draft:user-a";
+  pageInstance.data.showAgentDraftNotice = true;
+  pageInstance.restoreAudioDraft();
+  assert.equal(pageInstance.stashedLocalDraft, null);
+  assert.equal(pageInstance.data.showAgentDraftNotice, false);
+  assert.equal(pageInstance.data.draftText, "");
+  assert.equal(draftWrites.has("voonie_diary_draft:user-b"), false);
 });
 
 test("audit-5 fixes: 401 refresh session pinning, storage-fail preserves recovery draft, undated entryDate+timezone reuse", async () => {
@@ -1069,6 +1111,20 @@ test("ux-5 fixes: auto-cancel short/unrecognizable voice recording and pet chat 
     flushTextDraft() { return true; },
   };
 
+  const timed = { ...pageConfig, data: { ...pageConfig.data }, setData: pageInstance.setData };
+  const ownerKey = "voonie_diary_draft:user-a";
+  drafts.set(ownerKey, { text: "原文", entryId: "old-entry" });
+  timed.data.draftText = "原文";
+  timed.agentDraftQuery = { fromAgent: true, date: "2026-12-01", time: "20:00", text: "新原文" };
+  timed.consumeAgentHandoff();
+  assert.equal(timed.getEntryMetadata().entryDate, "2026-12-01T20:00:00+08:00");
+  assert.equal(drafts.get(ownerKey).entryDate, "2026-12-01T20:00:00+08:00");
+  assert.equal(drafts.get(ownerKey).entryId, undefined);
+  timed.onRestoreStashedDraft();
+  assert.equal(drafts.get(ownerKey).entryId, "old-entry");
+  assert.equal(drafts.get(ownerKey).text, "原文");
+  drafts.clear();
+
   // 1. Short recording (<2s) sets discardNextStop and stops recorder
   pageInstance.onFinishRecord();
   assert.equal(pageInstance.discardNextStop, true);
@@ -1196,4 +1252,408 @@ test("ux-6 fixes: settings headers & scroll-view inner wrappers, discard failed 
   assert.equal(pageInstance.data.uploadFailed, false);
   assert.ok(unlinked.includes("wxfile://manual.aac"));
   assert.equal(drafts.get("voonie_diary_draft:user-a"), undefined);
+});
+
+test("eval-1.0.7 fixes: openDiaryDetail, openDiaryLogin official auth, pages/auth privacy-dialog, handoffs, 403 quota, and negative-case docs", async () => {
+  // 1. openDiaryDetail: diaryId, date lookup with zero prose leakage, not_found, invalid args
+  const detailEnv = createWxEnv({
+    requests: [
+      {
+        match: (o) => o.url.endsWith("/api/v1/diaries"),
+        reply: () => ({
+          statusCode: 200,
+          data: [
+            {
+              job_id: "job-detail-1",
+              title: "西湖散步",
+              emotion: { emotion_label_zh: "平静" },
+              entry_date: "2026-12-15T12:00:00+08:00",
+              timezone: "Asia/Shanghai",
+              raw_transcript: "绝密日记正文不能出现在对话里",
+              organized_diary: "绝密整理正文不能出现在对话里",
+              panels: [{ panel_id: 1, image_url: "/panel1.png" }],
+            },
+          ],
+        }),
+      },
+    ],
+  });
+  const openDetail = loadSkillApi(path.join(root, "skills/diary-review"), "apis/openDiaryDetail.ts", detailEnv.wx);
+  const byIdRes = await openDetail({ diaryId: "job-detail-1" });
+  assert.equal(byIdRes.isError, false);
+  assert.equal(byIdRes.structuredContent.status, "ok");
+  assert.equal(byIdRes.structuredContent.pagePath, "/pages/diary/index?id=job-detail-1&fromAgent=1");
+
+  const byDateRes = await openDetail({ date: "2026-12-15" });
+  assert.equal(byDateRes.isError, false);
+  assert.equal(byDateRes.structuredContent.status, "ok");
+  assert.equal(byDateRes.structuredContent.diaryId, "job-detail-1");
+  assert.equal(byDateRes.structuredContent.title, "西湖散步");
+  assert.equal(byDateRes.structuredContent.mood, "平静");
+  assert.equal(byDateRes.structuredContent.pagePath, "/pages/diary/index?id=job-detail-1&fromAgent=1");
+  assert.equal(JSON.stringify(byDateRes).includes("绝密"), false);
+
+  const notFoundRes = await openDetail({ date: "2026-12-01" });
+  assert.equal(notFoundRes.isError, false);
+  assert.equal(notFoundRes.structuredContent.status, "not_found");
+
+  const invalidDetail = await openDetail({});
+  assert.equal(invalidDetail.isError, true);
+
+  // 2. openDiaryLogin: privacy rejection stops without /pages/auth/index; accepted returns calendar; unsupported env falls back
+  const rejectedLoginEnv = createWxEnv({ token: "", privacyAuthorized: false });
+  const rejectedLogin = loadSkillApi(path.join(root, "skills/diary-review"), "apis/login.ts", rejectedLoginEnv.wx);
+  const rejRes = await rejectedLogin({ mode: "authorize",});
+  assert.equal(rejRes.isError, false);
+  assert.equal(rejRes.structuredContent.status, "privacy_rejected");
+  assert.equal(rejRes.handoff, undefined);
+  assert.equal(JSON.stringify(rejRes).includes("/pages/auth/index"), false);
+
+  const okLoginEnv = createWxEnv({
+    token: "",
+    privacyAuthorized: true,
+    requests: [
+      {
+        match: (o) => o.url.endsWith("/api/v1/auth/wechat") && o.method === "POST",
+        reply: () => ({ statusCode: 200, data: { access_token: "jwt-login-1", refresh_token: "rt-1", user: { id: "u-login-1", wechat_bound: true } } }),
+      },
+    ],
+  });
+  const okLogin = loadSkillApi(path.join(root, "skills/diary-review"), "apis/login.ts", okLoginEnv.wx);
+  const okLoginRes = await okLogin({ mode: "authorize", date: "2026-12-15" });
+  assert.equal(okLoginRes.isError, false);
+  assert.equal(okLoginRes.structuredContent.status, "authenticated");
+  assert.equal(okLoginRes.structuredContent.pagePath, "/pages/calendar/index?fromAgent=1&date=2026-12-15");
+  assert.equal(okLoginEnv.storage.get("voling_profile:u-login-1")?.wechat_bound, true);
+
+  const fallbackLogin = loadSkillApi(path.join(root, "skills/diary-review"), "apis/login.ts", {});
+  const fbRes = await fallbackLogin({ mode: "authorize", date: "2026-12-15" });
+  assert.equal(fbRes.isError, false);
+  assert.equal(fbRes.structuredContent.status, "navigation_pending");
+  assert.equal(fbRes.handoff.query, "fromAgent=1&date=2026-12-15");
+
+  // 2b. Guest device token must NOT falsely report authenticated in openDiaryLogin
+  let guestPrivacyCalls = 0;
+  const guestRejectedEnv = createWxEnv({
+    token: "guest-device-tok",
+    sessionUser: "guest-u1",
+    privacyAuthorized: false,
+    requests: [
+      {
+        match: (o) => o.url.endsWith("/api/v1/auth/identities"),
+        reply: () => ({ statusCode: 200, data: { wechat_bound: false, email_bound: false, phone_bound: false } }),
+      },
+    ],
+  });
+  const origReqPriv = guestRejectedEnv.wx.requestAgentPrivacyAuthorization;
+  guestRejectedEnv.wx.requestAgentPrivacyAuthorization = (opts) => {
+    guestPrivacyCalls += 1;
+    return origReqPriv(opts);
+  };
+  const guestRejectedLogin = loadSkillApi(path.join(root, "skills/diary-review"), "apis/login.ts", guestRejectedEnv.wx);
+  const guestRejRes = await guestRejectedLogin({ mode: "authorize",});
+  assert.equal(guestPrivacyCalls, 1);
+  assert.equal(guestRejRes.structuredContent.status, "privacy_rejected");
+  assert.equal(guestRejRes.handoff, undefined);
+
+  const guestFailUpgradeEnv = createWxEnv({
+    token: "guest-device-tok-2",
+    sessionUser: "guest-u2",
+    storageInit: { "voling_profile:guest-u2": { id: "guest-u2", wechat_bound: false, email: null, phone: null } },
+    privacyAuthorized: true,
+    requests: [
+      {
+        match: (o) => o.url.endsWith("/api/v1/auth/wechat") && o.method === "POST",
+        reply: () => ({ statusCode: 500, data: { detail: "wechat_failed" } }),
+      },
+    ],
+  });
+  const guestFailLogin = loadSkillApi(path.join(root, "skills/diary-review"), "apis/login.ts", guestFailUpgradeEnv.wx);
+  const guestFailRes = await guestFailLogin({ mode: "authorize", date: "2026-12-15" });
+  assert.notEqual(guestFailRes.structuredContent.status, "authenticated");
+  assert.equal(guestFailRes.structuredContent.status, "navigation_pending");
+  assert.equal(guestFailRes.handoff.query, "fromAgent=1&date=2026-12-15");
+
+  const guestOkUpgradeEnv = createWxEnv({
+    token: "guest-device-tok-3",
+    sessionUser: "guest-u3",
+    storageInit: { "voling_profile:guest-u3": { id: "guest-u3", wechat_bound: false, email: null, phone: null } },
+    privacyAuthorized: true,
+    requests: [
+      {
+        match: (o) => o.url.endsWith("/api/v1/auth/wechat") && o.method === "POST",
+        reply: () => ({ statusCode: 200, data: { access_token: "upgraded-jwt", refresh_token: "rt-up", user: { id: "real-u3", wechat_bound: true } } }),
+      },
+    ],
+  });
+  const guestOkLogin = loadSkillApi(path.join(root, "skills/diary-review"), "apis/login.ts", guestOkUpgradeEnv.wx);
+  const guestOkRes = await guestOkLogin({ mode: "authorize",});
+  assert.equal(guestOkRes.structuredContent.status, "authenticated");
+  assert.equal(guestOkRes.structuredContent.pagePath, "/pages/calendar/index?fromAgent=1");
+
+  // Stale cache (wechat_bound:false) re-verifies against /api/v1/auth/identities without triggering privacy prompt
+  let stalePrivacyCalls = 0;
+  const staleCacheEnv = createWxEnv({
+    token: "bound-tok-1",
+    sessionUser: "bound-u1",
+    storageInit: { "voling_profile:bound-u1": { id: "bound-u1", wechat_bound: false, email: null, phone: null } },
+    requests: [
+      {
+        match: (o) => o.url.endsWith("/api/v1/auth/identities"),
+        reply: () => ({ statusCode: 200, data: { wechat_bound: true, email_bound: false, phone_bound: false } }),
+      },
+    ],
+  });
+  staleCacheEnv.wx.requestAgentPrivacyAuthorization = () => { stalePrivacyCalls += 1; };
+  const staleLogin = loadSkillApi(path.join(root, "skills/diary-review"), "apis/login.ts", staleCacheEnv.wx);
+  const staleRes = await staleLogin({ mode: "authorize",});
+  assert.equal(stalePrivacyCalls, 0);
+  assert.equal(staleRes.structuredContent.status, "authenticated");
+
+  // 3. pages/auth wires official <privacy-dialog /> & ensurePrivacyAuthorized
+  const authJson = JSON.parse(fs.readFileSync(path.join(root, "pages/auth/index.json"), "utf8"));
+  assert.equal(authJson.usingComponents?.["privacy-dialog"], "/components/privacy-dialog/index");
+  const authWxml = fs.readFileSync(path.join(root, "pages/auth/index.wxml"), "utf8");
+  assert.match(authWxml, /<privacy-dialog\s*\/>/);
+  const authTs = fs.readFileSync(path.join(root, "pages/auth/index.ts"), "utf8");
+  assert.match(authTs, /ensurePrivacyAuthorized/);
+
+  // 4. Weekly letter & bookshelf handoff params + setDefaultStyle pagePath
+  const petParsed = handoff.parseHandoff({ path: "/pages/pet/index", query: "fromAgent=1&showWeeklyLetter=1&days=7" });
+  assert.equal(petParsed?.showWeeklyLetter, true);
+  assert.equal(petParsed?.days, 7);
+  const shelfParsed = handoff.parseHandoff({ path: "/pages/bookshelf/index", query: "fromAgent=1&mood=%E5%BC%80%E5%BF%83&keyword=%E7%81%AB%E9%94%85" });
+  assert.equal(shelfParsed?.mood, "开心");
+  assert.equal(shelfParsed?.keyword, "火锅");
+
+  const weeklyEnv = createWxEnv({
+    requests: [
+      {
+        match: (o) => o.url.includes("/api/v1/pet/weekly-letter"),
+        reply: () => ({ statusCode: 200, data: { title: "周信", entry_count: 2, active_days: 2, dominant_mood: "平静", closing_note: "晚安" } }),
+      },
+    ],
+  });
+  const weeklyApi = loadSkillApi(path.join(root, "skills/pet-companion"), "apis/getWeeklyLetterOverview.ts", weeklyEnv.wx);
+  const weeklyRes = await weeklyApi({ days: 7 });
+  assert.equal(weeklyRes.structuredContent.pagePath, "/pages/pet/index?fromAgent=1&showWeeklyLetter=1&days=7");
+
+  const styleApi = loadSkillApi(path.join(root, "skills/character-style"), "apis/setDefaultStyle.ts", createWxEnv().wx);
+  const styleRes = await styleApi({ confirmed: true, stylePreset: "治愈水彩" });
+  assert.equal(styleRes.structuredContent.pagePath, "/pages/characters/index?fromAgent=1");
+
+  // 5. triggerDiaryGeneration 403 guest quota error surfaces clear 2-diary trial limit guidance
+  const quotaEnv = createWxEnv({
+    requests: [
+      { match: (o) => o.url.endsWith("/api/v1/entries/text"), reply: () => ({ statusCode: 201, data: { id: "entry-q1" } }) },
+      { match: (o) => o.url.includes("/comic-jobs"), reply: () => ({ statusCode: 403, data: { detail: "wechat_login_required_after_trial" } }) },
+    ],
+  });
+  const triggerQuota = loadSkillApi(path.join(root, "skills/diary-generation"), "apis/triggerDiaryGeneration.ts", quotaEnv.wx);
+  const quotaRes = await triggerQuota({ text: "今天吃了拉面", confirmed: true });
+  assert.equal(quotaRes.isError, false);
+  assert.match(quotaRes.content[0].text, /游客体验的 2 篇绘本额度已用完/);
+
+  // 6. Skill docs & AGENTS.md document openDiaryDetail and negative-case first-turn parameter limits
+  const agentsMd = fs.readFileSync(path.join(root, "skills/AGENTS.md"), "utf8");
+  const reviewMd = fs.readFileSync(path.join(root, "skills/diary-review/SKILL.md"), "utf8");
+  const genMd = fs.readFileSync(path.join(root, "skills/diary-generation/SKILL.md"), "utf8");
+  assert.match(agentsMd, /openDiaryDetail/);
+  assert.match(agentsMd, /4:3.*1:1.*3:4/);
+  assert.match(reviewMd, /openDiaryDetail/);
+  assert.match(genMd, /4:3.*1:1.*3:4/);
+  assert.match(genMd, /治愈水彩.*软萌 Q 版.*日系手绘.*复古手帐/);
+});
+
+// Exercise the actual landing pages with isolated WeChat storage and no live user data.
+function evaluationPage(name, wx, api = {}) {
+  let page;
+  const source = fs.readFileSync(path.join(root, "pages", name, "index.ts"), "utf8");
+  const js = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  vm.runInNewContext(js, {
+    exports: {}, wx, console, Page(config) { page = config; },
+    getApp: () => ({ globalData: { currentUser: { id: "demo" } } }),
+    require(id) {
+      if (id.endsWith("/api")) return api;
+      if (id.endsWith("/agent-handoff")) return handoff;
+      if (id.endsWith("/nav")) return { getNavInfo: () => ({}) };
+      if (id.endsWith("/homeShare")) return { enableHomeShareMenu() {} };
+      if (id.endsWith("/draftStorage")) return { readDiaryDraft: () => assert.fail("旧草稿被读取") };
+      return {};
+    },
+  });
+  page.setData = (data) => Object.assign(page.data, data);
+  return page;
+}
+
+test("1.0.7 #7 #15 #17 #49: date and keywords survive handoff, empty shelf keeps filters", async () => {
+  const { wx } = createWxEnv();
+  const review = (file) => loadSkillApi(path.join(root, "skills/diary-review"), "apis/" + file + ".ts", wx);
+  const date = "2026-12-13";
+  const calendar = await review("open")({ date });
+  assert.equal(handoff.parseHandoff({ path: "/pages/calendar/index", ...calendar.handoff }).date, date);
+  for (const keyword of ["毕业旅行", "复盘"]) {
+    for (const statusCode of [200, 503]) {
+      wx.request = (o) => o.success({ statusCode, data: [] });
+      const result = await review("searchDiaryEntries")({ keyword });
+      assert.equal(handoff.parseHandoff({ path: "/pages/bookshelf/index", ...result.handoff }).keyword, keyword);
+    }
+  }
+  const shelf = evaluationPage("bookshelf", wx, { getSessionScope: () => "", getAccessToken: () => "" });
+  await shelf.loadBookshelf();
+  assert.ok(shelf.data.empty && shelf.data.emotionFilters.includes("开心"));
+});
+
+test("1.0.7 #34 #35: weekly letter respects 7/14 days, latest request and account", async () => {
+  const { wx } = createWxEnv();
+  let scope = "A";
+  const pending = new Map();
+  const pet = evaluationPage("pet", wx, {
+    getSessionScope: () => scope,
+    getWeeklyLetter: days => new Promise(resolve => pending.set(days, resolve)),
+  });
+  for (const days of [7, 14]) {
+    const p = pet.loadWeeklyLetterBanner(days);
+    pending.get(days)({ title: String(days) });
+    await p;
+    assert.equal(pet.data.weeklyLetterBanner.title, String(days));
+  }
+  const first = pet.loadWeeklyLetterBanner(7);
+  const second = pet.loadWeeklyLetterBanner(14);
+  pending.get(14)({ title: "new" });
+  pending.get(7)({ title: "old" });
+  await Promise.all([first, second]);
+  assert.equal(pet.data.weeklyLetterBanner.title, "new");
+  const stale = pet.loadWeeklyLetterBanner(7);
+  scope = "B";
+  pending.get(7)({ title: "A" });
+  await stale;
+  assert.equal(pet.data.weeklyLetterBanner, null);
+});
+
+test("1.0.7 #38 #41–44: every style label and selected value matches the landing page", async () => {
+  const { wx } = createWxEnv();
+  const style = (name) => loadSkillApi(path.join(root, "skills/character-style"), "apis/" + name + ".ts", wx);
+  const page = evaluationPage("characters", wx, { getActiveCharacterId: () => "official:xia" });
+  const list = await style("listDiaryCharacters")({});
+  assert.equal(list.structuredContent.styles.length, 4);
+  for (const { id, label } of list.structuredContent.styles) {
+    const result = await style("setDefaultStyle")({ confirmed: true, stylePreset: id });
+    page.onShow();
+    assert.equal(page.data.activeStylePreset, id);
+    assert.equal(page.data.activeStyleLabel, label);
+    assert.match(result.structuredContent.pagePath, /^\/pages\/characters\//);
+  }
+});
+
+test("1.0.7 #45 #46 #62: progress belongs to this job, unsupported combinations never submit", async () => {
+  const { wx } = createWxEnv();
+  let poll;
+  const page = evaluationPage("generation", wx, { getSessionScope: () => "user-default", waitForJob: async (id) => { poll = id; } });
+  page.onLoad({ fromAgent: "1", jobId: "job-new" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(poll, "job-new");
+  assert.equal(page.data.draftText, "");
+  assert.equal(page.data.percent, 100);
+  assert.equal(page.data.completed, true);
+  let calls = 0;
+  wx.request = () => { calls++; throw Error("no request expected"); };
+  const trigger = loadSkillApi(path.join(root, "skills/diary-generation"), "apis/triggerDiaryGeneration.ts", wx);
+  const invalid = await trigger({ text: "示例", stylePreset: "油画", aspectRatio: "16:9", confirmed: true });
+  assert.equal(invalid.isError, true);
+  assert.match(invalid.content[0].text, /治愈水彩.*4:3/);
+  assert.equal(calls, 0);
+});
+
+test("1.0.7 default changes require explicit boolean confirmation before auth or storage", async () => {
+  const { wx, storage } = createWxEnv();
+  const initial = [...storage];
+  for (const [api, args] of [["setDefaultCharacter", { characterId: "南乔" }], ["setDefaultStyle", { stylePreset: "复古手帐" }]]) {
+    const set = loadSkillApi(path.join(root, "skills/character-style"), "apis/" + api + ".ts", wx);
+    for (const confirmed of [undefined, false, "true", 1]) {
+      const result = await set({ ...args, confirmed });
+      assert.equal(result.isError, true);
+      assert.match(result.content[0].text, /确认/);
+      assert.deepEqual([...storage], initial);
+    }
+  }
+});
+
+test("1.0.7 #20 requesting the login page never authorizes or signs in", async () => {
+  const { wx } = createWxEnv();
+  let calls = 0;
+  wx.login = wx.request = wx.requestAgentPrivacyAuthorization = () => { calls++; throw Error("no auth"); };
+  const login = loadSkillApi(path.join(root, "skills/diary-review"), "apis/login.ts", wx);
+  for (const args of [{}, { mode: "manual" }]) {
+    const result = await login({ ...args, date: "2026-12-01" });
+    assert.equal(result.structuredContent.status, "navigation_pending");
+    assert.match(result.structuredContent.pagePath, /^\/pages\/auth\/index/);
+    assert.equal(handoff.parseHandoff({ path: "/pages/auth/index", ...result.handoff }).date, "2026-12-01");
+  }
+  assert.equal(calls, 0);
+});
+
+test("1.0.7 #7 #8 date lookup selects only a unique entry and preserves empty or multiple days", async () => {
+  const { wx } = createWxEnv();
+  const date = "2026-12-16";
+  const rows = [];
+  wx.request = o => o.success({ statusCode: 200, data: rows });
+  const lookup = loadSkillApi(path.join(root, "skills/diary-review"), "apis/openDiaryDetail.ts", wx);
+  for (const status of ["not_found", "ok", "multiple"]) {
+    const res = await lookup({ date });
+    assert.equal(res.structuredContent.status, status);
+    const target = handoff.parseHandoff({ path: "/pages/diary/index", ...res.handoff });
+    assert.equal(status === "ok" ? target.id : target.date, status === "ok" ? "note-0" : date);
+    rows.push({ job_id: "note-" + rows.length, entry_date: "2026-12-15T16:30:00Z" });
+  }
+});
+
+test("1.0.7 #10 #11 #13 mood statistics preserve period and percentages", async () => {
+  const { wx } = createWxEnv();
+  const today = new Date().toISOString();
+  const rows = ["好奇","好奇","好奇","开心","开心","平静","期待","满足"].map(mood => ({ mood, entry_date: today }));
+  rows.push({ mood: "未来", entry_date: "2099-01-01" }, { mood: "无日期" });
+  wx.request = o => o.success({ statusCode: 200, data: rows });
+  const summary = loadSkillApi(path.join(root, "skills/diary-review"), "apis/getMoodSummary.ts", wx);
+  for (const days of [14, 30, 90]) {
+    const res = await summary({ days });
+    assert.equal(res.structuredContent.entryCount, 8);
+    assert.equal(res.structuredContent.activeDays, 1);
+    assert.equal(res.structuredContent.dominantPercent, 37.5);
+    assert.match(res.content[0].text, /37[.]5%/);
+    assert.equal(handoff.parseHandoff({ path: "/pages/calendar/index", ...res.handoff }).days, days);
+  }
+  assert.equal(handoff.parseHandoff({ path: "/pages/calendar/index", query: "days=91" }), null);
+});
+
+test("1.0.7 #25 explicit time survives handoff without changing original text", async () => {
+  const prepare = loadSkillApi(path.join(root, "skills/diary-writing"), "apis/prepareDiaryDraft.ts");
+  const text = " 今天 & 明天 ";
+  const date = "2026-12-01";
+  const res = await prepare({ text, date, time: "20:00" });
+  const parsed = handoff.parseHandoff({ path: "/pages/record/index", ...res.handoff });
+  assert.equal(parsed.text, text);
+  assert.equal(parsed.time, "20:00");
+  assert.equal(parsed.date, date);
+  for (const time of ["24:00", "08:60", "8pm"]) {
+    assert.equal((await prepare({ text, date, time })).isError, true);
+    assert.equal(handoff.parseHandoff({ path: "/pages/record/index", query: { date, time } }), null);
+  }
+  assert.equal((await prepare({ text, time: "20:00" })).isError, true);
+});
+
+test("mood summaries stay identical across the independent skill package and main page", () => {
+  const source = file => fs.readFileSync(path.join(root, file), "utf8").replace(/\r\n/g, "\n");
+  assert.equal(source("skills/shared/moodSummary.ts"), source("utils/moodSummary.ts"));
+  assert.doesNotMatch(source("pages/calendar/index.ts"), /[.][.]\/skills\//);
+  const { summarizeMoods } = compileSkillFile(path.join(root, "utils/moodSummary.ts"), require);
+  const now = Date.parse("2026-12-17T16:01:00Z");
+  const rows = ["2026-12-04","2026-12-05","2026-12-18","2026-12-19"].map(date => ({date,mood:"期待"}));
+  const result = summarizeMoods(14, rows, now);
+  assert.equal(result.entryCount, 2);
+  assert.equal(result.activeDays, 2);
+  assert.equal(result.dominantPercent, 100);
+  assert.equal(summarizeMoods(14, [], now).dominantPercent, 0);
 });

@@ -547,3 +547,8 @@
 .reference-item .reference-preview { display: block; margin-top: 0; }
 .reference-item .reference-actions { margin-top: 16rpx; justify-content: space-between; }
 .reference-item .reference-actions text { flex: none; white-space: nowrap; padding: 8rpx 0; }
+.agent-draft-banner { margin-bottom: 18rpx; padding: 16rpx 22rpx; border-radius: 18rpx; background: #FFF6E7; border: 1rpx solid #F0D2A2; display: flex; align-items: center; justify-content: space-between; gap: 16rpx; }
+.agent-draft-banner-text { flex: 1; min-width: 0; font-size: 23rpx; color: #5C4734; line-height: 1.4; }
+.agent-draft-banner-actions { flex: none; display: flex; align-items: center; gap: 16rpx; }
+.agent-draft-restore { font-size: 23rpx; font-weight: 600; color: #C7842F; }
+.agent-draft-dismiss { font-size: 22rpx; color: #8D7B6D; }

@@ -8,13 +8,20 @@
   <view class="generation-nav" style="height: {{navBarHeight}}px; padding-right: {{navRightPadding}}px;">
     <view class="cancel-btn" bindtap="onSkip">
       <text class="cancel-icon">×</text>
-      <text class="cancel-text">取消</text>
+      <text class="cancel-text">{{fromAgent ? "返回" : "取消"}}</text>
     </view>
   </view>
 
-  <view class="generation-header">
-    <text class="main-title">Vonnie 正在整理你的今天…</text>
-    <text class="sub-title">整理完成后，会生成日记和绘本。</text>
+  <view wx:if="{{fromAgent}}" class="generation-header">
+    <text class="main-title">{{completed ? '绘本已生成' : (failed ? '任务未完成' : jobStage)}}</text>
+    <text class="sub-title" wx:if="{{jobPreview}}">{{jobPreview}}</text>
+    <text class="sub-title" wx:if="{{jobFormat}}">{{jobFormat}}</text>
+    <text class="sub-title job-number" wx:if="{{jobId}}">任务 {{jobId}}</text>
+  </view>
+  <view wx:else class="generation-header">
+    <text class="main-title">{{completed ? '绘本日记已生成' : 'Vonnie 正在整理你的今天…'}}</text>
+    <text class="sub-title">{{completed ? '已为你画好本次绘本，可以立即打开阅读。' : '整理完成后，会生成日记和绘本。'}}</text>
+    <text class="sub-title" wx:if="{{jobFormat}}">{{jobFormat}}</text>
   </view>
 
   <view class="draft-preview" wx:if="{{draftText}}">
@@ -24,7 +31,9 @@
 
   <!-- 步骤清单卡片 -->
   <view class="checklist-card">
-    <view class="step-item {{step >= 1 ? 'completed' : 'pending'}}">
+    <block wx:if="{{!fromAgent}}">
+    <!-- 仅语音输入存在「语音转文字」步骤；纯文字生成从理解环节开始 -->
+    <view class="step-item {{step >= 1 ? 'completed' : 'pending'}}" wx:if="{{hasVoiceInput}}">
       <view class="step-icon-wrap">
         <text class="check-mark">{{step >= 1 ? '✓' : '○'}}</text>
       </view>
@@ -64,6 +73,7 @@
       <text class="step-status {{step === 4 ? 'highlight' : ''}}">{{step >= 5 ? '已完成' : (step === 4 ? '绘制中…' : '排队中...')}}</text>
     </view>
 
+    </block>
     <!-- 真实进度指示 -->
     <view class="progress-section">
       <view class="progress-bar-bg">
@@ -72,9 +82,10 @@
       <text class="progress-text">{{percent}}%</text>
     </view>
     <view class="subscribe-tip-row" wx:if="{{!failed}}">
-      <text class="subscribe-tip-text">生图通常需要 45–85 秒</text>
-      <text class="subscribe-tip-btn {{subscribed ? 'subscribed' : ''}}" bindtap="onRequestSubscribe">{{subscribed ? '已开启完成提醒 ✓' : (subscribing ? '正在开启…' : '完成后通知我 ›')}}</text>
+      <text class="subscribe-tip-text">{{completed ? '本次绘本已绘制完成（100%）' : '生图通常需要 45–85 秒'}}</text>
+      <text wx:if="{{!completed}}" class="subscribe-tip-btn {{subscribed ? 'subscribed' : ''}}" bindtap="onRequestSubscribe">{{subscribed ? '已开启完成提醒 ✓' : (subscribing ? '正在开启…' : '开启完成提醒 ›')}}</text>
     </view>
+    <button wx:if="{{completed && !failed}}" class="completed-open-btn" bindtap="onOpenCompletedDiary">立即查看绘本</button>
   </view>
 
   <!-- 生成失败错误态（支持重试） -->
@@ -89,6 +100,6 @@
 
   <view class="desk-dog-area {{draftText ? 'compact' : ''}}">
     <image class="desk-scene-img" src="/assets/images/voonie/vonnie-writing-desk-hd.jpg" mode="aspectFill" />
-    <text class="desk-caption">慢慢来，Vonnie 正在认真整理。</text>
+    <text wx:if="{{!completed && !failed}}" class="desk-caption">慢慢来，Vonnie 正在认真整理。</text>
   </view>
 </view>

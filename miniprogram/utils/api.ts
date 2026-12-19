@@ -142,8 +142,59 @@ function recoverableReadError(error: any): boolean {
   return !error.status || error.status === 408 || error.status === 429 || error.status >= 500;
 }
 
+function decodeJwtSubFromToken(token: string): string {
+  try {
+    const parts = token.split(".");
+    if (parts.length < 2) return "";
+    const normalized = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bits = 0;
+    let bitCount = 0;
+    const bytes: number[] = [];
+    for (let i = 0; i < padded.length; i++) {
+      const ch = padded[i];
+      if (ch === "=") break;
+      const idx = alphabet.indexOf(ch);
+      if (idx < 0) return "";
+      bits = (bits << 6) | idx;
+      bitCount += 6;
+      if (bitCount >= 8) {
+        bitCount -= 8;
+        bytes.push((bits >>> bitCount) & 0xff);
+      }
+    }
+    let utf8 = "";
+    for (let i = 0; i < bytes.length; i++) {
+      utf8 += `%${bytes[i].toString(16).padStart(2, "0")}`;
+    }
+    const json = JSON.parse(decodeURIComponent(utf8));
+    return typeof json?.sub === "string" ? json.sub.trim() : "";
+  } catch {}
+  return "";
+}
+
+function hasImageMagicHeader(data: any): boolean {
+  if (!data || typeof data.byteLength !== "number" || data.byteLength < 8) return false;
+  const bytes = new Uint8Array(data);
+  const isPng = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+  const isJpg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  const isGif = bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38;
+  const isWebp = bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46;
+  return isPng || isJpg || isGif || isWebp;
+}
+
 export function getSessionScope(): string {
-  return getAccessToken() ? wx.getStorageSync("voling_session_user") || "" : "";
+  const token = getAccessToken();
+  if (!token) return "";
+  const stored = wx.getStorageSync("voling_session_user") || "";
+  if (stored) return stored;
+  const sub = decodeJwtSubFromToken(token);
+  if (sub) {
+    try { wx.setStorageSync("voling_session_user", sub); } catch {}
+    return sub;
+  }
+  return "";
 }
 
 export function invalidateDiaryCache() {
@@ -157,6 +208,7 @@ export function invalidateDiaryCache() {
 function clearRecoveryDraftsForScope(scope: string) {
   try {
     if (scope) wx.removeStorageSync(`voling_agent_recovery_drafts:${scope}`);
+    if (scope) wx.removeStorageSync(`voling_agent_jobs:${scope}`);
     wx.removeStorageSync("voling_pending_agent_recovery_draft");
   } catch {}
 }
@@ -248,8 +300,21 @@ export function authenticatedMediaUrl(value?: string | null, force = false): Pro
         const temporary = `${filePath}.part`;
         const atomic = typeof fs.rename === "function";
         await new Promise<void>((resolve, reject) => fs.writeFile({ filePath: atomic ? temporary : filePath, data: res.data as ArrayBuffer, success: () => resolve(), fail: reject }));
-        if (atomic) await new Promise<void>((resolve, reject) => fs.rename({ oldPath: temporary, newPath: filePath, success: () => resolve(), fail: reject }));
-        if (typeof wx.getImageInfo === "function") await new Promise<void>((resolve, reject) => wx.getImageInfo({ src: filePath, success: () => resolve(), fail: reject }));
+        if (atomic) {
+          try {
+            await new Promise<void>((resolve, reject) => fs.rename({ oldPath: temporary, newPath: filePath, success: () => resolve(), fail: reject }));
+          } catch {
+            try { if (typeof fs.unlink === "function") await new Promise<void>((resolve) => fs.unlink({ filePath, success: () => resolve(), fail: () => resolve() })); } catch {}
+            await new Promise<void>((resolve, reject) => fs.writeFile({ filePath, data: res.data as ArrayBuffer, success: () => resolve(), fail: reject }));
+          }
+        }
+        if (typeof wx.getImageInfo === "function") {
+          try {
+            await new Promise<void>((resolve, reject) => wx.getImageInfo({ src: filePath, success: () => resolve(), fail: reject }));
+          } catch (infoErr) {
+            if (!hasImageMagicHeader(res.data)) throw infoErr;
+          }
+        }
         if (!current()) throw new ApiError(0, "stale_session", "账号已切换");
         localMediaStore.register(scope, url, filePath, res.data.byteLength, isPinnedMedia(scope, url));
         console.info("voling.performance", { stage: "media", ms: Date.now() - started });

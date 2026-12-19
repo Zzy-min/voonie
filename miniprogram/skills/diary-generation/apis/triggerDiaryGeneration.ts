@@ -4,6 +4,7 @@ const { ensureSkillAuth } = require("../../shared/authMiddleware.js");
 const {
   DIARY_READY_SUBSCRIBE_TMPL_ID,
   OFFICIAL_CHARACTERS,
+  STYLE_PRESETS,
   getActiveCharacterId,
   getDefaultStylePreset,
   getSessionUserScope,
@@ -71,11 +72,15 @@ function sessionChangedResponse() {
   if (args.date !== undefined && !isValidDate(args.date)) {
     return { isError: true, content: [{ type: "text", text: "日期格式需为有效的 YYYY-MM-DD。" }] };
   }
-  if (args.stylePreset !== undefined && !ALLOWED_STYLES.includes(String(args.stylePreset))) {
-    return { isError: true, content: [{ type: "text", text: "不支持的画风，请从治愈水彩、软萌 Q 版、日系手绘、复古手帐中选择。" }] };
+  const unsupported = [];
+  if (args.stylePreset !== undefined && !ALLOWED_STYLES.includes(args.stylePreset)) {
+    unsupported.push("画风支持治愈水彩、软萌 Q 版、日系手绘和复古手帐，建议试试治愈水彩。");
   }
-  if (args.aspectRatio !== undefined && !ALLOWED_RATIOS.includes(String(args.aspectRatio))) {
-    return { isError: true, content: [{ type: "text", text: "图片比例仅支持 4:3、1:1 或 3:4。" }] };
+  if (args.aspectRatio !== undefined && !ALLOWED_RATIOS.includes(args.aspectRatio)) {
+    unsupported.push("比例支持 4:3、1:1 和 3:4，横版建议选 4:3，竖版建议选 3:4。");
+  }
+  if (unsupported.length) {
+    return { isError: true, content: [{ type: "text", text: "暂不支持所选参数，尚未提交生成任务。" + unsupported.join("") }] };
   }
   if (args.imagePath !== undefined && !isSafeImagePath(args.imagePath)) {
     return { isError: true, content: [{ type: "text", text: "参考图路径无效。" }] };
@@ -247,8 +252,9 @@ function sessionChangedResponse() {
       data: jobPayload,
     });
     if (getSessionUserScope() !== requestScope) return sessionChangedResponse();
-  } catch {
+  } catch (err: any) {
     if (getSessionUserScope() !== requestScope) return sessionChangedResponse();
+    const isTrialQuota = err?.statusCode === 403 || /wechat_login_required_after_trial|403/i.test(String(err?.message || ""));
     const draftId = saveRecoveryDraft({
       text: rawText,
       date: args.date || "",
@@ -267,7 +273,12 @@ function sessionChangedResponse() {
     const links = buildRecoveryLinks(draftId, entryId);
     return {
       isError: false,
-      content: [{ type: "text", text: "文字已保存，但绘本生成任务提交暂时失败，请点击下方卡片进入写日记页重试。" }],
+      content: [{
+        type: "text",
+        text: isTrialQuota
+          ? "文字已保存，但游客体验的 2 篇绘本额度已用完，请使用微信登录后再试；可点击下方卡片进入写日记页继续。"
+          : "文字已保存，但绘本生成任务提交暂时失败，请点击下方卡片进入写日记页重试。",
+      }],
       structuredContent: {
         status: "navigation_pending",
         entryId,
@@ -307,6 +318,22 @@ function sessionChangedResponse() {
       subscribeAccepted = false;
     }
   }
+
+  if (getSessionUserScope() !== requestScope) return sessionChangedResponse();
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(jobId)) {
+    return { isError: true, content: [{ type: "text", text: "未取得有效任务编号，请先查看书架并核对任务状态。" }] };
+  }
+  // 仅供当前账号的进度页展示，摘要不进入链接、工具回复或日志。
+  try {
+    const key = `voling_agent_jobs:${requestScope}`;
+    const previous = w?.getStorageSync(key);
+    const now = Date.now();
+    const recent = Array.isArray(previous) ? previous.filter(x => x?.expires > now && x.jobId !== jobId).slice(0, 4) : [];
+    const style = STYLE_PRESETS.find((x: any) => x.id === (chosenStyle || official?.stylePreset))?.label;
+    const chars = Array.from(String(rawText).trim().replace(/\s+/g, " "));
+    const preview = chars.slice(0, 20).join("") + (chars.length > 20 ? "…" : "");
+    w?.setStorageSync(key, [{ jobId, preview, style: style || "", ratio: chosenAspectRatio, expires: now + 86400000 }, ...recent]);
+  } catch { /* 缓存不可用时仍按任务编号轮询，不能重复提交。 */ }
 
   const pagePath = `/pages/generation/index?jobId=${encodeURIComponent(jobId)}&entryId=${encodeURIComponent(entryId)}&fromAgent=1`;
   return {

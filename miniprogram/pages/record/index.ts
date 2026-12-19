@@ -80,7 +80,7 @@ type ScopedRecoveryDraft = {
   uploadedReferenceId?: string;
 };
 
-function peekScopedRecoveryDraft(draftId: string): ScopedRecoveryDraft | null {
+function peekScopedRecoveryDraft(draftId: string): (ScopedRecoveryDraft & { rawRecord?: Record<string, any> }) | null {
   try { wx.removeStorageSync(LEGACY_RECOVERY_DRAFT_KEY); } catch {}
   const scope = getSessionScope();
   if (!scope || !draftId) return null;
@@ -135,10 +135,22 @@ function peekScopedRecoveryDraft(draftId: string): ScopedRecoveryDraft | null {
       stylePreset,
       aspectRatio,
       uploadedReferenceId,
+      rawRecord: { ...record },
     };
   } catch {
     return null;
   }
+}
+
+function restoreScopedRecoveryRecord(draftId: string, expectedScope: string, record: Record<string, any>): void {
+  if (!draftId || !expectedScope || getSessionScope() !== expectedScope) return;
+  const key = `${RECOVERY_DRAFTS_PREFIX}${expectedScope}`;
+  try {
+    const rawMap = wx.getStorageSync(key);
+    const map: Record<string, any> = rawMap && typeof rawMap === "object" && !Array.isArray(rawMap) ? { ...rawMap } : {};
+    map[draftId] = { ...record, draftId, ownerScope: expectedScope, consumed: false, updatedAt: Date.now() };
+    wx.setStorageSync(key, map);
+  } catch {}
 }
 
 function deleteScopedRecoveryDraft(draftId: string, expectedScope: string): void {
@@ -166,9 +178,9 @@ function deleteScopedRecoveryDraft(draftId: string, expectedScope: string): void
   } catch {}
 }
 const STYLE_LABEL_MAP: Record<"chibi_manga" | "warm_watercolor" | "anime_cel" | "retro_comic", string> = {
-  chibi_manga: "经典手绘",
+  chibi_manga: "软萌 Q 版",
   warm_watercolor: "治愈水彩",
-  anime_cel: "暖光插画",
+  anime_cel: "日系手绘",
   retro_comic: "复古手帐",
 };
 
@@ -216,6 +228,8 @@ Page({
     styleLabel: "治愈水彩",
     aspectRatio: "4:3" as "1:1" | "4:3" | "3:4",
     targetEntryDate: "",
+    targetEntryTime: "",
+    showAgentDraftNotice: false,
     waveAmps: [18, 30, 22, 40, 26, 34, 20],
   },
 
@@ -233,9 +247,26 @@ Page({
   draftOwnerKey: "",
   initialLoadHandled: false,
   trialRefreshTimer: null as ReturnType<typeof setTimeout> | null,
+  fromAgentEntry: false,
+  stashedLocalDraft: null as null | {
+    ownerKey: string;
+    savedDraft: Record<string, any>;
+    text: string;
+    rawTranscript: string;
+    targetEntryDate: string;
+    targetEntryTime: string;
+    stylePreset: "chibi_manga" | "warm_watercolor" | "anime_cel" | "retro_comic";
+    styleLabel: string;
+    aspectRatio: "1:1" | "4:3" | "3:4";
+    references: any[];
+    agentDraftId: string;
+    agentScope: string;
+    agentRecoveryRecord: Record<string, any> | null;
+  },
 
   agentDraftQuery: null as any,
   onLoad(query: Record<string, string | undefined> = {}) {
+    this.fromAgentEntry = query?.fromAgent === "1";
     this.agentDraftQuery = parseHandoff({path: "/pages/record/index", query});
     enableHomeShareMenu();
     this.pageActive = true;
@@ -277,7 +308,7 @@ Page({
 
   onShow() {
     this.pageActive = true;
-    if (this.initialLoadHandled) {
+    if (this.initialLoadHandled && this.draftOwnerKey === diaryDraftKey()) {
       this.initialLoadHandled = false;
     } else {
       this.restoreAudioDraft();
@@ -311,10 +342,12 @@ Page({
       };
     }
     const owner = diaryDraftKey();
+    if (this.draftOwnerKey && this.draftOwnerKey !== owner) this.restoreAudioDraft();
+    if (this.data.isRecording || this.data.isUploading || this.data.textSubmitting) return;
     const apply = () => {
       if (owner !== diaryDraftKey() || this.data.isRecording || this.data.isUploading || this.data.textSubmitting) return;
       if (recovered && recovered.scope !== getSessionScope()) return;
-      if (target.date) this.setData({targetEntryDate: target.date});
+      if (target.date || target.text !== undefined) this.setData({ targetEntryDate: target.date || "", targetEntryTime: target.time || "" });
       if (recovered?.stylePreset) {
         this.setData({ stylePreset: recovered.stylePreset, styleLabel: STYLE_LABEL_MAP[recovered.stylePreset] });
       }
@@ -324,7 +357,9 @@ Page({
       let persisted = true;
       if (target.text !== undefined) {
         this.onDraftTextInput({detail:{value:target.text}} as WechatMiniprogram.Input);
-        persisted = this.flushTextDraft();
+        // 新原文不能复用上一条记录的 entryId、时间或生成幂等键。
+        this.setData({ transcribedEntryId: "", rawTranscript: "" });
+        persisted = this.flushTextDraft(false, {});
         if (persisted && recovered && (recovered.entryId || recovered.localId || recovered.entryDate || recovered.timezone || recovered.comicIdempotencyKey || recovered.comicRequestSnapshot || recovered.stylePreset || recovered.aspectRatio)) {
           const existingDraft = readDiaryDraft(owner);
           const trimmedText = String(target.text).trim();
@@ -373,12 +408,65 @@ Page({
         deleteScopedRecoveryDraft(rawTarget.draftId, recovered.scope);
       }
     };
-    if (target.text !== undefined && (this.data.draftText || this.data.tempAudioPath || this.data.references.length)) {
-      wx.showModal({title:"保留当前草稿？",content:"已有未完成内容。是否用这次提供的文字替换草稿？不会生成或提交日记。",confirmText:"替换草稿",cancelText:"保留原稿",success:(result)=>{if(result.confirm) apply();}});
-    } else apply();
+    const hadExistingDraft = Boolean(this.data.draftText || this.data.tempAudioPath || this.data.references.length);
+    if (target.text !== undefined && hadExistingDraft) {
+      this.stashedLocalDraft = {
+        ownerKey: owner,
+        savedDraft: readDiaryDraft(owner),
+        text: this.data.draftText,
+        rawTranscript: this.data.rawTranscript,
+        targetEntryDate: this.data.targetEntryDate,
+        targetEntryTime: this.data.targetEntryTime,
+        stylePreset: this.data.stylePreset,
+        styleLabel: this.data.styleLabel,
+        aspectRatio: this.data.aspectRatio,
+        references: [...this.data.references],
+        agentDraftId: rawTarget.draftId || "",
+        agentScope: recovered?.scope || "",
+        agentRecoveryRecord: recovered?.rawRecord ? { ...recovered.rawRecord } : null,
+      };
+      apply();
+      this.setData({ showAgentDraftNotice: true });
+    } else {
+      apply();
+    }
+  },
+
+  onRestoreStashedDraft() {
+    const stashed = this.stashedLocalDraft;
+    this.stashedLocalDraft = null;
+    this.setData({ showAgentDraftNotice: false });
+    if (!stashed) return;
+    if (stashed.ownerKey !== diaryDraftKey() || (this.draftOwnerKey && this.draftOwnerKey !== stashed.ownerKey)) {
+      this.restoreAudioDraft();
+      return;
+    }
+    if (stashed.agentDraftId && stashed.agentScope && stashed.agentRecoveryRecord) {
+      restoreScopedRecoveryRecord(stashed.agentDraftId, stashed.agentScope, stashed.agentRecoveryRecord);
+    }
+    this.setData({
+      targetEntryDate: stashed.targetEntryDate,
+      targetEntryTime: stashed.targetEntryTime,
+      stylePreset: stashed.stylePreset,
+      styleLabel: stashed.styleLabel,
+      aspectRatio: stashed.aspectRatio,
+      references: stashed.references,
+      rawTranscript: stashed.rawTranscript,
+    });
+    this.onDraftTextInput({ detail: { value: stashed.text } } as WechatMiniprogram.Input);
+    this.setData({ transcribedEntryId: stashed.savedDraft.entryId || "" });
+    this.flushTextDraft(false, stashed.savedDraft);
+    this.saveReferences(stashed.references);
+    wx.showToast({ title: "已恢复原草稿", icon: "success" });
+  },
+
+  onDismissAgentDraftNotice() {
+    this.stashedLocalDraft = null;
+    this.setData({ showAgentDraftNotice: false });
   },
 
   offerPendingGuestDraft() {
+    if (this.fromAgentEntry) return;
     const userId = getApp<any>()?.globalData?.currentUser?.id;
     if (!userId || this.pendingDraftPrompted) return;
     const pendingKey = `voonie_pending_guest_draft:${userId}`;
@@ -413,6 +501,7 @@ Page({
   },
 
   onUnload() {
+    this.stashedLocalDraft = null;
     if (this.trialRefreshTimer !== null) {
       clearTimeout(this.trialRefreshTimer);
       this.trialRefreshTimer = null;
@@ -630,14 +719,17 @@ Page({
   },
 
   draftTimer: null as ReturnType<typeof setTimeout> | null,
-  flushTextDraft(background = false): boolean {
+  flushTextDraft(background = false, base?: Record<string, any>): boolean {
     if (this.draftTimer === null) return true;
     clearTimeout(this.draftTimer);
     this.draftTimer = null;
     const key = this.draftOwnerKey;
     if (key !== diaryDraftKey()) return false;
     const draft = {
-      ...readDiaryDraft(key), text: this.data.draftText,
+      ...(base ?? readDiaryDraft(key)), text: this.data.draftText,
+      ...(this.data.targetEntryDate ? this.getEntryMetadata() : {}),
+      targetEntryTime: this.data.targetEntryTime,
+      references: this.data.references,
       polishProposal: null, status: "text-draft", updatedAt: Date.now(),
     };
     const saved = background ? writeTextDraft(key, draft, () => key === diaryDraftKey()) : writeDiaryDraft(key, draft);
@@ -1181,13 +1273,14 @@ Page({
     const ownerKey = diaryDraftKey();
     if (this.draftOwnerKey !== ownerKey) {
       const previousOwner = this.draftOwnerKey;
+      this.stashedLocalDraft = null;
       this.polishRequestId++; this.editRevision++;
       this.proposalKey = ""; this.proposalSource = "";
       this.draftOwnerKey = ownerKey;
-      this.setData({ draftText: "", rawTranscript: "", proposedText: "", polishChanges: [],
+      this.setData({ showAgentDraftNotice: false, draftText: "", rawTranscript: "", proposedText: "", polishChanges: [],
         polishStatus: "idle", polishMessage: "", showOriginal: false, transcribedEntryId: "",
         draftLocalId: "", tempAudioPath: "", uploadFailed: false, isUploading: false,
-        textSubmitting: false, references: [], targetEntryDate: previousOwner ? "" : this.data.targetEntryDate });
+        textSubmitting: false, references: [], targetEntryTime: previousOwner ? "" : this.data.targetEntryTime, targetEntryDate: previousOwner ? "" : this.data.targetEntryDate });
     }
     const draft = readDiaryDraft(ownerKey);
     const references = normalizeReferences(draft || {});
@@ -1204,6 +1297,9 @@ Page({
         ? draft.stylePreset
         : readDefaultStylePreset()) as keyof typeof STYLE_LABEL_MAP;
       this.setData({
+        ...(draft.targetEntryTime && !this.data.targetEntryDate && isValidIsoTimestamp(draft.entryDate)
+          && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(draft.targetEntryTime)
+          ? { targetEntryDate: draft.entryDate.slice(0, 10), targetEntryTime: draft.targetEntryTime } : {}),
         draftText: draft.text,
         rawTranscript: draft.rawTranscript || "",
         showOriginal: false,
@@ -1371,7 +1467,7 @@ Page({
 
   onChooseStyle() {
     const values = ["chibi_manga", "warm_watercolor", "anime_cel", "retro_comic"] as const;
-    const labels = ["经典手绘", "治愈水彩", "暖光插画", "复古手帐"];
+    const labels = ["软萌 Q 版", "治愈水彩", "日系手绘", "复古手帐"];
     wx.showActionSheet({
       itemList: labels,
       success: ({ tapIndex }) => {
@@ -1404,7 +1500,7 @@ Page({
   getEntryMetadata(): { entryDate: string; timezone: string } {
     const selectedDate = this.data.targetEntryDate;
     if (typeof selectedDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(selectedDate)) {
-      return { entryDate: `${selectedDate}T12:00:00+08:00`, timezone: "Asia/Shanghai" };
+      return { entryDate: `${selectedDate}T${this.data.targetEntryTime || "12:00"}:00+08:00`, timezone: "Asia/Shanghai" };
     }
     const savedDraft = readDiaryDraft(diaryDraftKey());
     if (

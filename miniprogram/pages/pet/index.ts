@@ -3,9 +3,11 @@ import { normalizeChatInput, submittedChatText } from "../../utils/chatInput";
 import { scrollChatToLatest, cancelChatScroll } from "../../utils/chatScroll";
 // pages/pet/index.ts - 萌宠独立页（案例屏 3：快捷聊天）
 // 聊天、写日记（录音）、写下愿望
-import { getCompanionGrowth, getPetStatus, getWeeklyLetter } from "../../utils/api";
+import { getCompanionGrowth, getPetStatus, getSessionScope, getWeeklyLetter, WeeklyLetter } from "../../utils/api";
 import { getNavInfo } from "../../utils/nav";
 import { enableHomeShareMenu, homeShareHandlers } from "../../utils/homeShare";
+
+const { parseHandoff } = require("../../utils/agent-handoff");
 
 interface ChatMsg {
   id: string;
@@ -41,13 +43,22 @@ Page({
     viewportStyle: "",
     scrollEndId: "",
     bottomAnchorId: "chat-bottom-0",
+    weeklyLetterBanner: null as WeeklyLetter | null,
+    weeklyLetterDays: 7,
+    weeklyLetterLoading: false,
   },
 
   unsubscribeChat: null as null | (() => void),
   _scrolledOnce: false,
+  pendingWeeklyLetterDays: 0,
+  weeklyLetterRequest: 0,
 
-  onLoad() {
+  onLoad(options: Record<string, string | undefined> = {}) {
     enableHomeShareMenu();
+    const handoff = parseHandoff({ path: "/pages/pet/index", query: options });
+    if (handoff?.showWeeklyLetter) {
+      this.pendingWeeklyLetterDays = handoff.days || 7;
+    }
     const nav = getNavInfo();
     const now = new Date();
     const weekdays = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
@@ -87,14 +98,67 @@ Page({
     }
     this.loadPetStatus();
     this.loadCompanionGrowth();
+    this.consumeAgentHandoff();
+  },
+
+  onReady() {
+    this.consumeAgentHandoff();
+  },
+
+  consumeAgentHandoff() {
+    const state = getApp<any>()?.globalData?.agentHandoffState;
+    const id = typeof this.getPageId === "function" ? this.getPageId() : undefined;
+    const target = state?.take(id, "pages/pet/index");
+    const days = target?.showWeeklyLetter ? (target.days || 7) : this.pendingWeeklyLetterDays;
+    this.pendingWeeklyLetterDays = 0;
+    if (days > 0) {
+      this.loadWeeklyLetterBanner(days);
+    }
+  },
+
+  async loadWeeklyLetterBanner(days = 7) {
+    const safeDays = Math.min(30, Math.max(1, Number(days) || 7));
+    const request = ++this.weeklyLetterRequest;
+    const initialScope = getSessionScope();
+    this.setData({ weeklyLetterBanner: null, weeklyLetterLoading: true, weeklyLetterDays: safeDays });
+    const app = getApp<any>();
+    if (!app.globalData.currentUser) {
+      try { await app.initSession(); } catch {}
+    }
+    try {
+      const owner = getSessionScope();
+      if (!owner || (initialScope && initialScope !== owner) || request !== this.weeklyLetterRequest) return;
+      const letter = await getWeeklyLetter(safeDays);
+      if (request !== this.weeklyLetterRequest || owner !== getSessionScope()) return;
+      if (letter) {
+        this.setData({ weeklyLetterBanner: letter });
+        if (letter.companion_growth) {
+          const items = letter.companion_growth.unlocked_items || [];
+          this.setData({
+            companionStage: letter.companion_growth.stage || this.data.companionStage,
+            unlockedItem: items.length ? items[items.length - 1] : this.data.unlockedItem,
+          });
+        }
+      }
+    } catch {
+    } finally {
+      if (request === this.weeklyLetterRequest) this.setData({ weeklyLetterLoading: false });
+    }
+  },
+
+  onDismissWeeklyLetter() {
+    this.weeklyLetterRequest++;
+    this.setData({ weeklyLetterBanner: null, weeklyLetterLoading: false });
   },
 
   onHide() {
+    this.onDismissWeeklyLetter();
     cancelChatScroll(this);
     this.restoreTabBar();
   },
 
   onUnload() {
+    this.weeklyLetterRequest++;
     cancelChatScroll(this);
     this.unsubscribeChat?.();
     this.restoreTabBar();

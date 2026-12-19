@@ -5,7 +5,7 @@ const { attachAgentReplyObserver } = require("../shared/observability.js");
 const skill = wx.modelContext.createSkill("skills/diary-generation");
 
 if (typeof skill.use === "function") {
-  skill.use(createAuthMiddleware());
+  skill.use(createAuthMiddleware({ requireRegistered: true }));
 }
 attachAgentReplyObserver(skill, "diary-generation");
 

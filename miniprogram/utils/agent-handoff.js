@@ -5,7 +5,8 @@ const RECORD = 'pages/record/index';
 const BOOKSHELF = 'pages/bookshelf/index';
 const DIARY = 'pages/diary/index';
 const GENERATION = 'pages/generation/index';
-const ROUTES = [CALENDAR, AUTH, RECORD, BOOKSHELF, DIARY, GENERATION, 'pages/pet/index', 'pages/profile/index', 'pages/characters/index'];
+const PET = 'pages/pet/index';
+const ROUTES = [CALENDAR, AUTH, RECORD, BOOKSHELF, DIARY, GENERATION, PET, 'pages/profile/index', 'pages/characters/index'];
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const BIDI_CTRL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u206f]/;
 
@@ -63,16 +64,20 @@ function parseHandoff(event) {
   if (query === undefined) query = {};
   const route = event.path.replace(/^\//, '');
   const keys = route === RECORD
-    ? ['date', 'fromAgent', 'text', 'imagePath', 'draftId', 'entryId']
+    ? ['date', 'time', 'fromAgent', 'text', 'imagePath', 'draftId', 'entryId']
     : route === AUTH
       ? ['date', 'fromAgent', 'returnPage']
       : route === CALENDAR
-        ? ['date', 'fromAgent']
+        ? ['date', 'days', 'fromAgent']
         : route === DIARY
-          ? ['id', 'fromAgent']
+          ? ['id', 'date', 'fromAgent']
           : route === GENERATION
             ? ['jobId', 'entryId', 'fromAgent', 'draftId']
-            : ['fromAgent'];
+            : route === PET
+              ? ['fromAgent', 'showWeeklyLetter', 'days']
+              : route === BOOKSHELF
+                ? ['fromAgent', 'mood', 'keyword']
+                : ['fromAgent'];
   if (!query || typeof query !== 'object' || Array.isArray(query) || Object.keys(query).some(k => !keys.includes(k))) return null;
   query = Object.assign(Object.create(null), query);
   if (query.returnPage !== undefined && query.returnPage !== 'bookshelf') return null;
@@ -83,6 +88,15 @@ function parseHandoff(event) {
   if (query.entryId !== undefined && (typeof query.entryId !== 'string' || !SAFE_ID_RE.test(query.entryId))) return null;
   if (query.fromAgent !== undefined && query.fromAgent !== '1') return null;
   if (query.draftId !== undefined && (typeof query.draftId !== 'string' || !SAFE_ID_RE.test(query.draftId))) return null;
+  if (query.showWeeklyLetter !== undefined && query.showWeeklyLetter !== '1') return null;
+  if (query.days !== undefined) {
+    if (typeof query.days !== 'string' || !/^[1-9]\d?$/.test(query.days)) return null;
+    const daysNum = Number(query.days);
+    if (daysNum < 1 || daysNum > (route === CALENDAR ? 90 : 30) || query.date !== undefined) return null;
+  }
+  if (query.mood !== undefined && (typeof query.mood !== 'string' || !query.mood.trim() || query.mood.length > 24 || BIDI_CTRL_RE.test(query.mood))) return null;
+  if (query.keyword !== undefined && (typeof query.keyword !== 'string' || !query.keyword.trim() || query.keyword.length > 80 || BIDI_CTRL_RE.test(query.keyword))) return null;
+  if (route === DIARY && (query.id === 'latest' || (query.id && query.date))) return null;
   const date = query.date;
   if (date !== undefined) {
     if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
@@ -90,6 +104,7 @@ function parseHandoff(event) {
     const check = new Date(Date.UTC(y, m - 1, d));
     if (y < 1900 || y > 2100 || check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) return null;
   }
+  if (query.time !== undefined && (!date || typeof query.time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(query.time))) return null;
   let encodedText;
   let encodedImagePath;
   try {
@@ -98,6 +113,7 @@ function parseHandoff(event) {
   } catch { return null; }
   const suffix = [
     date ? 'date=' + date : '',
+    query.time ? 'time=' + encodeURIComponent(query.time) : '',
     query.id ? 'id=' + encodeURIComponent(query.id) : '',
     query.jobId ? 'jobId=' + encodeURIComponent(query.jobId) : '',
     query.entryId ? 'entryId=' + encodeURIComponent(query.entryId) : '',
@@ -106,9 +122,14 @@ function parseHandoff(event) {
     query.text !== undefined ? 'text=' + encodedText : '',
     query.imagePath !== undefined ? 'imagePath=' + encodedImagePath : '',
     query.draftId ? 'draftId=' + encodeURIComponent(query.draftId) : '',
+    query.showWeeklyLetter ? 'showWeeklyLetter=1' : '',
+    query.days ? 'days=' + encodeURIComponent(query.days) : '',
+    query.mood !== undefined ? 'mood=' + encodeURIComponent(query.mood.trim()) : '',
+    query.keyword !== undefined ? 'keyword=' + encodeURIComponent(query.keyword.trim()) : '',
   ].filter(Boolean).join('&');
   return {
     date,
+    ...(query.time ? { time: query.time } : {}),
     ...(query.id !== undefined ? { id: query.id } : {}),
     ...(query.jobId !== undefined ? { jobId: query.jobId } : {}),
     ...(query.entryId !== undefined ? { entryId: query.entryId } : {}),
@@ -117,6 +138,10 @@ function parseHandoff(event) {
     ...(query.returnPage ? { returnPage: query.returnPage } : {}),
     ...(query.fromAgent ? { fromAgent: true } : {}),
     ...(query.draftId !== undefined ? { draftId: query.draftId } : {}),
+    ...(query.showWeeklyLetter ? { showWeeklyLetter: true } : {}),
+    ...(query.days !== undefined ? { days: Number(query.days) } : {}),
+    ...(query.mood !== undefined ? { mood: query.mood.trim() } : {}),
+    ...(query.keyword !== undefined ? { keyword: query.keyword.trim() } : {}),
     url: '/' + route + (suffix ? '?' + suffix : ''),
   };
 }

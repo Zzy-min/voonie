@@ -9,7 +9,7 @@ const {
 } = require("../../shared/apiClient.js");
 
 (module as any).exports = async function setDefaultCharacter(args: Record<string, any> = {}) {
-  const allowed = ["characterId"];
+  const allowed = ["characterId", "confirmed"];
   if (!args || typeof args !== "object" || Array.isArray(args) || Object.keys(args).some((k) => !allowed.includes(k))) {
     return { isError: true, content: [{ type: "text", text: "参数无效；请指定要切换的角色 ID 或官方角色名称。" }] };
   }
@@ -18,6 +18,9 @@ const {
     return { isError: true, content: [{ type: "text", text: "角色标识无效。" }] };
   }
 
+  if (args.confirmed !== true) {
+    return { isError: true, content: [{ type: "text", text: "请先向用户说明本次切换目标并取得明确确认，尚未修改默认设置。" }] };
+  }
   const auth = await ensureSkillAuth();
   if (!auth.ok) return auth.response;
 

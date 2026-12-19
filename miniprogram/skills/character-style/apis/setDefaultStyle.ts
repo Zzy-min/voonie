@@ -4,7 +4,7 @@ const { ensureSkillAuth } = require("../../shared/authMiddleware.js");
 const { STYLE_PRESETS, setDefaultStylePreset } = require("../../shared/apiClient.js");
 
 (module as any).exports = async function setDefaultStyle(args: Record<string, any> = {}) {
-  const allowed = ["stylePreset"];
+  const allowed = ["stylePreset", "confirmed"];
   if (!args || typeof args !== "object" || Array.isArray(args) || Object.keys(args).some((k) => !allowed.includes(k))) {
     return { isError: true, content: [{ type: "text", text: "参数无效；请指定画风预设。" }] };
   }
@@ -19,6 +19,9 @@ const { STYLE_PRESETS, setDefaultStylePreset } = require("../../shared/apiClient
     };
   }
 
+  if (args.confirmed !== true) {
+    return { isError: true, content: [{ type: "text", text: "请先向用户说明本次切换目标并取得明确确认，尚未修改默认设置。" }] };
+  }
   const auth = await ensureSkillAuth();
   if (!auth.ok) return auth.response;
 
@@ -30,7 +33,7 @@ const { STYLE_PRESETS, setDefaultStylePreset } = require("../../shared/apiClient
       status: "updated",
       activeStylePreset: matched.id,
       label: matched.label,
-      pagePath: "/pages/record/index?fromAgent=1",
+      pagePath: "/pages/characters/index?fromAgent=1",
     },
     handoff: { query: "fromAgent=1" },
   };

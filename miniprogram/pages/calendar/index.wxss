@@ -471,3 +471,9 @@
   border-radius: 999rpx;
   padding: 12rpx 40rpx;
 }
+
+.calendar-card.mood-card { display:flex; flex-direction:column; gap:22rpx; padding:36rpx; color:#604835; font-size:28rpx; line-height:1.5; }
+.mood-title { font-size:36rpx; font-weight:600; }
+.mood-total { font-size:32rpx; font-weight:600; }
+.mood-row { display:flex; justify-content:space-between; gap:16rpx; border-top:1rpx solid #eadfd2; padding-top:20rpx; overflow-wrap:anywhere; }
+.mood-row text:last-child { flex-shrink:0; }

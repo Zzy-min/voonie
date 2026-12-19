@@ -13,6 +13,17 @@
         "properties": {
           "activeCharacterId": { "type": "string" },
           "activeStylePreset": { "type": "string" },
+          "styles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "label": { "type": "string" },
+                "aliases": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          },
           "characters": {
             "type": "array",
             "items": {
@@ -38,17 +49,18 @@
     },
     {
       "name": "setDefaultCharacter",
-      "description": "将默认日记主角切换为指定的官方角色（小夏/阿澈/南乔/木木）或用户自建角色，减少页面跳转成本。",
+      "description": "调用前必须说明本次要切换的具体目标并取得用户明确确认，确认不可跳过。仅询问选项、历史提及、推断偏好或未确认时禁止调用。目标变化须重新确认。将默认日记主角切换为指定的官方角色（小夏/阿澈/南乔/木木）或用户自建角色，减少页面跳转成本。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "confirmed": { "type": "boolean", "description": "仅在用户明确确认本次目标后传 true" },
           "characterId": {
             "type": "string",
             "description": "官方角色 ID（official:xia / official:chen / official:nan / official:mu）、角色名（如 小夏）或用户自建角色 ID"
           }
         },
-        "required": ["characterId"]
+        "required": ["characterId", "confirmed"]
       },
       "outputSchema": {
         "type": "object",
@@ -68,17 +80,18 @@
     },
     {
       "name": "setDefaultStyle",
-      "description": "独立切换默认绘本画风（治愈水彩、软萌 Q 版、日系手绘、复古手帐）。",
+      "description": "调用前必须说明本次要切换的具体目标并取得用户明确确认，确认不可跳过。仅询问选项、历史提及、推断偏好或未确认时禁止调用。目标变化须重新确认。独立切换默认绘本画风（治愈水彩、软萌 Q 版、日系手绘、复古手帐）。",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "confirmed": { "type": "boolean", "description": "仅在用户明确确认本次目标后传 true" },
           "stylePreset": {
             "type": "string",
             "description": "画风 ID（warm_watercolor/chibi_manga/anime_cel/retro_comic）或中文名称（如 治愈水彩）"
           }
         },
-        "required": ["stylePreset"]
+        "required": ["stylePreset", "confirmed"]
       },
       "outputSchema": {
         "type": "object",
@@ -91,7 +104,7 @@
       },
       "_meta": {
         "ui": {
-          "pagePath": "/pages/record/index"
+          "pagePath": "/pages/characters/index"
         }
       }
     }

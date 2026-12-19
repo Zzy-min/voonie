@@ -24,6 +24,19 @@
         </view>
     </view>
 
+    <view class="section-heading style-heading">
+      <view><text class="section-title">默认绘本画风</text><text class="section-note">当前默认：{{activeStyleLabel}} · 生成绘本优先使用</text></view>
+    </view>
+    <view class="style-grid">
+      <view class="style-card {{activeStylePreset === item.id ? 'active' : ''}}" wx:for="{{styleOptions}}" wx:key="id" data-id="{{item.id}}" bindtap="onSelectDefaultStyle">
+        <view class="style-card-top">
+          <text class="style-card-name">{{item.label}}</text>
+          <text class="active-tag" wx:if="{{activeStylePreset === item.id}}">使用中</text>
+        </view>
+        <text class="style-card-desc">{{item.desc}}</text>
+      </view>
+    </view>
+
     <view class="section-heading custom-heading" bindtap="onToggleCreate">
       <view><text class="section-title">自定义角色</text><text class="section-note">需要时再创建，不影响直接使用</text></view>
       <text class="default-link">{{showCreate ? '收起' : '创建'}} ›</text>

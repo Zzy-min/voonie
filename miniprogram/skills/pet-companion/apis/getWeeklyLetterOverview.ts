@@ -38,16 +38,16 @@ const { skillRequest } = require("../../shared/apiClient.js");
         activeDays,
         dominantMood,
         closingNote,
-        pagePath: "/pages/pet/index?fromAgent=1",
+        pagePath: `/pages/pet/index?fromAgent=1&showWeeklyLetter=1&days=${encodeURIComponent(String(days))}`,
       },
-      handoff: { query: "fromAgent=1" },
+      handoff: { query: `fromAgent=1&showWeeklyLetter=1&days=${encodeURIComponent(String(days))}` },
     };
   } catch {
     return {
       isError: false,
       content: [{ type: "text", text: "暂时没拉取到本周来信摘要，点击下方卡片进入 Vonnie 萌宠页可直接生成并阅读本周来信。" }],
-      structuredContent: { status: "navigation_pending", pagePath: "/pages/pet/index?fromAgent=1" },
-      handoff: { query: "fromAgent=1" },
+      structuredContent: { status: "navigation_pending", pagePath: `/pages/pet/index?fromAgent=1&showWeeklyLetter=1&days=${encodeURIComponent(String(days))}` },
+      handoff: { query: `fromAgent=1&showWeeklyLetter=1&days=${encodeURIComponent(String(days))}` },
     };
   }
 };

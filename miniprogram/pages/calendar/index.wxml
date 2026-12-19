@@ -18,13 +18,29 @@
     </view>
     <!-- 双段切换胶囊（回忆日历 | 我的书架） -->
     <view class="hub-segment">
-      <view class="seg-item active">回忆日历</view>
+      <view class="seg-item active" bindtap="showCalendar">{{summaryDays ? "返回日历" : "回忆日历"}}</view>
       <view class="seg-item" bindtap="onOpenBookshelf">我的书架</view>
     </view>
   </view>
 
   <scroll-view class="calendar-scroll-body" scroll-y scroll-top="{{scrollTop}}" bindscroll="onCalendarScroll">
     <view class="calendar-content">
+    <view wx:if="{{summaryDays}}" class="calendar-card mood-card">
+      <text class="mood-title">最近 {{summaryDays}} 天的心情</text>
+      <text wx:if="{{loading}}">正在统计…</text>
+      <text wx:elif="{{failed}}" bindtap="fetchDiaries">统计加载失败，点击重试</text>
+      <text wx:elif="{{!moodStats}}">请先登录查看统计</text>
+      <block wx:else>
+        <text>{{moodStats.start}} 至 {{moodStats.end}}</text>
+        <text class="mood-total">{{moodStats.entryCount}} 篇日记 · 活跃 {{moodStats.activeDays}} 天</text>
+        <text wx:if="{{!moodStats.entryCount}}">这段时间还没有日记</text>
+        <text wx:else>主心情 · {{moodStats.dominantMood}} {{moodStats.dominantPercent}}%</text>
+        <view wx:for="{{moodStats.moodDistribution}}" wx:key="mood" class="mood-row">
+          <text>{{item.mood}}</text><text>{{item.count}} 篇 · {{item.percent}}%</text>
+        </view>
+      </block>
+    </view>
+    <block wx:else>
     <!-- 自适应日历卡片，不再拉伸低分辨率纸张切片 -->
     <view class="calendar-card">
       <!-- 月份切换 -->
@@ -97,10 +113,11 @@
       </view>
       <!-- 空态 / 失败重试 -->
       <view class="memory-empty" wx:elif="{{dayMemories.length === 0}}">
-        <text class="memory-empty-text" wx:if="{{failed}}">Vonnie 好像刚刚没听清，再试一次？</text>
+        <text class="memory-empty-text" wx:if="{{loading}}">正在查找当天记录…</text>
+        <text class="memory-empty-text" wx:elif="{{failed}}">Vonnie 好像刚刚没听清，再试一次？</text>
         <text class="memory-empty-text" wx:else>这一天还没有回忆，说说今天的故事吧。</text>
         <view class="memory-retry" wx:if="{{failed}}" bindtap="onRetryMemories">重新加载</view>
-        <view class="memory-retry" wx:else bindtap="onWriteSelectedDay">写一篇日记</view>
+        <view class="memory-retry" wx:elif="{{!loading}}" bindtap="onWriteSelectedDay">写一篇日记</view>
       </view>
 
       <!-- 年份/月份快速过滤胶囊 -->
@@ -119,6 +136,7 @@
         </picker>
       </view>
     </view>
+    </block>
     </view>
   </scroll-view>
 </view>

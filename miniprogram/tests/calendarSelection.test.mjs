@@ -200,3 +200,16 @@ test("native image failures fall back to HD without replacing another date's cov
   page.onCoverError({ currentTarget: { dataset: { id: 'second', source: '/saved/second.png' } } });
   assert.equal(page.data.dayMemories[0].image_url, placeholder);
 });
+
+test("summary landing keeps date range and clears private statistics on logout", async () => {
+  const { page, state } = setup([{ ...diary("one","01"), entry_date: new Date().toISOString(), mood:"期待" }]);
+  page.agentEntry = true;
+  page.setData({ summaryDays: 30 });
+  await page.fetchDiaries();
+  assert.equal(page.data.moodStats.entryCount, 1);
+  assert.equal(page.data.moodStats.dominantMood, "期待");
+  assert.equal(page.data.dayMemories.length, 0);
+  state.token = "";
+  await page.fetchDiaries();
+  assert.equal(page.data.moodStats, null);
+});

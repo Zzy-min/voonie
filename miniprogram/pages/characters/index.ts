@@ -15,6 +15,29 @@ import { ensurePrivacyAuthorized } from "../../utils/privacy";
 import { OFFICIAL_CHARACTERS } from "../../utils/officialCharacters";
 import { enableHomeShareMenu, homeShareHandlers } from "../../utils/homeShare";
 
+const DEFAULT_STYLE_STORAGE_KEY = "voling_default_style_preset";
+type StylePresetId = "warm_watercolor" | "chibi_manga" | "anime_cel" | "retro_comic";
+const STYLE_OPTIONS: Array<{ id: StylePresetId; label: string; desc: string }> = [
+  { id: "warm_watercolor", label: "治愈水彩", desc: "柔和温暖的手绘水彩质感" },
+  { id: "chibi_manga", label: "软萌 Q 版", desc: "轻快可爱的卡通绘本风" },
+  { id: "anime_cel", label: "日系手绘", desc: "通透明亮的动画绘本风" },
+  { id: "retro_comic", label: "复古手帐", desc: "怀旧胶片与手帐拼贴感" },
+];
+
+function readDefaultStylePreset(): StylePresetId {
+  try {
+    const stored = wx.getStorageSync(DEFAULT_STYLE_STORAGE_KEY);
+    if (STYLE_OPTIONS.some((item) => item.id === stored)) {
+      return stored as StylePresetId;
+    }
+  } catch {}
+  return "warm_watercolor";
+}
+
+function styleLabelOf(id: string): string {
+  return STYLE_OPTIONS.find((item) => item.id === id)?.label || "治愈水彩";
+}
+
 Page({
   ...homeShareHandlers,
   data: {
@@ -23,13 +46,16 @@ Page({
     navRightPadding: 96,
     characters: [] as Array<Omit<CharacterItem, "references"> & { cover: string; initial: string; references: Array<CharacterItem["references"][number] & { url: string; imageFailed?: boolean }> }>,
     activeId: "",
+    activeStylePreset: "warm_watercolor" as StylePresetId,
+    activeStyleLabel: "治愈水彩",
+    styleOptions: STYLE_OPTIONS,
     loading: true,
     loadError: false,
     saving: false,
     name: "",
     appearance: "",
     stylePreset: "warm_watercolor" as CharacterItem["style_preset"],
-    styleLabel: "温暖绘本",
+    styleLabel: "治愈水彩",
     officialCharacters: OFFICIAL_CHARACTERS,
     showCreate: false,
     deletingId: "",
@@ -39,13 +65,28 @@ Page({
   onLoad() {
     enableHomeShareMenu();
     const nav = getNavInfo();
+    const activeStylePreset = readDefaultStylePreset();
     this.setData({
       statusBarHeight: nav.statusBarHeight,
       navBarHeight: nav.navBarHeight,
       navRightPadding: nav.navRightPadding,
       activeId: getActiveCharacterId(),
+      activeStylePreset,
+      activeStyleLabel: styleLabelOf(activeStylePreset),
     });
     this.loadCharacters();
+  },
+
+  onShow() {
+    const activeStylePreset = readDefaultStylePreset();
+    const activeId = getActiveCharacterId();
+    if (activeStylePreset !== this.data.activeStylePreset || activeId !== this.data.activeId) {
+      this.setData({
+        activeId,
+        activeStylePreset,
+        activeStyleLabel: styleLabelOf(activeStylePreset),
+      });
+    }
   },
 
   async loadCharacters() {
@@ -79,12 +120,21 @@ Page({
   onAppearanceInput(e: WechatMiniprogram.Input) { this.setData({ appearance: e.detail.value }); },
 
   onChooseStyle() {
-    const values: CharacterItem["style_preset"][] = ["warm_watercolor", "chibi_manga", "retro_comic"];
-    const labels = ["温暖绘本", "轻漫画", "复古漫画"];
+    const values: StylePresetId[] = ["warm_watercolor", "chibi_manga", "anime_cel", "retro_comic"];
+    const labels = ["治愈水彩", "软萌 Q 版", "日系手绘", "复古手帐"];
     wx.showActionSheet({
       itemList: labels,
-      success: (res) => this.setData({ stylePreset: values[res.tapIndex], styleLabel: labels[res.tapIndex] }),
+      success: (res) => this.setData({ stylePreset: values[res.tapIndex] as CharacterItem["style_preset"], styleLabel: labels[res.tapIndex] }),
     });
+  },
+
+  onSelectDefaultStyle(e: WechatMiniprogram.BaseEvent) {
+    const chosen = String(e.currentTarget.dataset.id || "") as StylePresetId;
+    if (!STYLE_OPTIONS.some((item) => item.id === chosen)) return;
+    try { wx.setStorageSync(DEFAULT_STYLE_STORAGE_KEY, chosen); } catch {}
+    const label = styleLabelOf(chosen);
+    this.setData({ activeStylePreset: chosen, activeStyleLabel: label });
+    wx.showToast({ title: `默认画风：${label}`, icon: "success" });
   },
 
   async onCreate() {

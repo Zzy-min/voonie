@@ -1,5 +1,5 @@
 // skills/diary-review/apis/getMoodSummary.ts — L1 脱敏情绪统计聚合（按业务时区与 emotion.emotion_label_zh 统计）
-export {};
+import { summarizeMoods } from "../../shared/moodSummary.js";
 const { ensureSkillAuth } = require("../../shared/authMiddleware.js");
 const { skillRequest, toLocalDateKey, extractMoodLabel } = require("../../shared/apiClient.js");
 
@@ -19,52 +19,25 @@ const { skillRequest, toLocalDateKey, extractMoodLabel } = require("../../shared
   let diaries: any[] = [];
   try {
     const res = await skillRequest("/api/v1/diaries");
-    diaries = Array.isArray(res) ? res : [];
+    if (!Array.isArray(res)) throw new Error("Invalid diary list");
+    diaries = res;
   } catch {
-    return {
-      isError: false,
-      content: [{ type: "text", text: "暂时未能拉取情绪统计，请点击下方卡片进入回忆日历查看。" }],
-      structuredContent: { periodLabel: `最近 ${days} 天`, entryCount: 0, activeDays: 0, dominantMood: "暂无", moodDistribution: [] },
-      handoff: { query: "fromAgent=1" },
-    };
+    return { isError: true, content: [{ type: "text", text: "暂时未能获取统计，请稍后重试。" }] };
   }
 
-  const cutoffKey = toLocalDateKey(new Date(Date.now() - (days - 1) * 86400000).toISOString(), "Asia/Shanghai");
-  const daySet = new Set<string>();
-  const counts = new Map<string, number>();
-  let entryCount = 0;
-
-  for (const d of diaries) {
-    if (!d || typeof d !== "object") continue;
-    const tz = String(d.timezone || "Asia/Shanghai");
-    const dk = toLocalDateKey(d.entry_date || d.created_at || "", tz);
-    if (dk && cutoffKey && dk < cutoffKey) continue;
-    entryCount += 1;
-    if (dk) daySet.add(dk);
-    const mood = extractMoodLabel(d);
-    counts.set(mood, (counts.get(mood) || 0) + 1);
-  }
-
-  const moodDistribution = Array.from(counts.entries())
-    .map(([mood, count]) => ({ mood, count }))
-    .sort((a, b) => b.count - a.count);
-  const dominantMood = moodDistribution[0]?.mood || "暂无";
-  const periodLabel = `最近 ${days} 天`;
-
-  const text = entryCount > 0
-    ? `${periodLabel}你共记录了 ${entryCount} 篇日记（覆盖 ${daySet.size} 天），最常出现的心情是「${dominantMood}」。点击下方卡片可在回忆日历查看详细时间轴。`
-    : `${periodLabel}还没有日记记录，点击下方卡片可以打开回忆日历或随时向 Vonnie 说说今天。`;
-
+  const summary = summarizeMoods(days, diaries.filter(Boolean).map(d => ({
+    date: toLocalDateKey(d.entry_date || d.created_at || "", d.timezone || "Asia/Shanghai"),
+    mood: extractMoodLabel(d),
+  })));
+  const { periodLabel, entryCount, activeDays, dominantMood, dominantPercent, moodDistribution } = summary;
+  const distribution = moodDistribution.map(x => `${x.mood} ${x.count} 篇（${x.percent}%）`).join("、");
+  const text = entryCount
+    ? `${periodLabel}共 ${entryCount} 篇，活跃 ${activeDays} 天，主心情「${dominantMood}」占 ${dominantPercent}%。分布：${distribution}。`
+    : `${periodLabel}暂无记录，活跃 0 天，暂无心情分布。`;
   return {
     isError: false,
     content: [{ type: "text", text }],
-    structuredContent: {
-      periodLabel,
-      entryCount,
-      activeDays: daySet.size,
-      dominantMood,
-      moodDistribution,
-    },
-    handoff: { query: "fromAgent=1" },
+    structuredContent: summary,
+    handoff: { query: `fromAgent=1&days=${days}` },
   };
 };

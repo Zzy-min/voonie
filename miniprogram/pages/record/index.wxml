@@ -42,7 +42,16 @@
       </view>
     </view>
 
+    <view wx:if="{{showAgentDraftNotice}}" class="agent-draft-banner">
+      <text class="agent-draft-banner-text">已填入小微草稿，原草稿已暂存</text>
+      <view class="agent-draft-banner-actions">
+        <text class="agent-draft-restore" bindtap="onRestoreStashedDraft">恢复原稿</text>
+        <text class="agent-draft-dismiss" bindtap="onDismissAgentDraftNotice">知道了</text>
+      </view>
+    </view>
+
     <view class="transcript-card">
+      <text wx:if="{{targetEntryTime}}" class="transcript-label">{{targetEntryDate}} {{targetEntryTime}} · 北京时间</text>
       <text class="transcript-label">{{draftText ? '你写下的内容' : '今天想记下的话'}}</text>
       <textarea
         class="transcript-textarea"

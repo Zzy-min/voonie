@@ -48,7 +48,10 @@
   "srcMiniprogramRoot": "./",
   "packOptions": {
     "ignore": [
-      { "type": "folder", "value": "tests" },
+      {
+        "type": "folder",
+        "value": "tests"
+      },
       {
         "type": "folder",
         "value": "qa-evidence"
@@ -171,5 +174,6 @@
   "editorSetting": {
     "tabIndent": "insertSpaces",
     "tabSize": 2
-  }
+  },
+  "simulatorPluginLibVersion": {}
 }

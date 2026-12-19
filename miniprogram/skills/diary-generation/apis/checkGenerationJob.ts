@@ -93,12 +93,15 @@ const { skillRequest } = require("../../shared/apiClient.js");
     };
   }
 
+  const stages: Record<string, string> = { planning: "编排绘本", rendering: "绘制插图", finalizing: "合成绘本" };
+  const stage = status === "queued" ? "正在排队" : stages[job?.stage] || "处理中";
   return {
     isError: false,
-    content: [{ type: "text", text: `Vonnie 正在为你绘制中（状态：${status}${progress !== undefined ? `，进度 ${progress}%` : ""}），可以稍后再问我或点卡片查看实时进度。` }],
+    content: [{ type: "text", text: `本次绘本（${stage}${progress !== undefined ? `，进度 ${progress}%` : ""}），可以稍后再问我或点卡片查看实时进度。` }],
     structuredContent: {
       jobId,
       status,
+      stage,
       progress: progress ?? 0,
       title: "查看绘本生成进度",
       pagePath: `/pages/generation/index?jobId=${encodeURIComponent(jobId)}&fromAgent=1`,

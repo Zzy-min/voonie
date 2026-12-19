@@ -1,4 +1,7 @@
 {
   "navigationBarTitleText": "Voling 日记",
-  "navigationStyle": "custom"
+  "navigationStyle": "custom",
+  "usingComponents": {
+    "privacy-dialog": "/components/privacy-dialog/index"
+  }
 }

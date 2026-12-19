@@ -121,4 +121,5 @@
       </view>
     </view>
   </view>
+  <privacy-dialog />
 </view>

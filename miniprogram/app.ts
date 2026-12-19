@@ -14,7 +14,7 @@ export interface IAppOption {
     apiBase: string;
     hasDraft: boolean;
     networkReady: boolean;
-    agentHandoffState?: { stage: string; take(pageId?: string | number, route?: string): { date?: string; fromAgent?: boolean; text?: string; returnPage?: string; url: string } | null };
+    agentHandoffState?: { stage: string; take(pageId?: string | number, route?: string): { date?: string; days?: number; id?: string; time?: string; fromAgent?: boolean; text?: string; returnPage?: string; url: string } | null };
   };
   initSession(): Promise<void>;
   userInfoReadyCallback?: (user: UserProfile) => void;

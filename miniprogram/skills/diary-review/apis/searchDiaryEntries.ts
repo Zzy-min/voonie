@@ -40,6 +40,11 @@ function invalid(text = "检索参数无效，请提供有效的关键词、情�
   const auth = await ensureSkillAuth();
   if (!auth.ok) return auth.response;
 
+  const handoffParams = ["fromAgent=1"];
+  if (mood) handoffParams.push(`mood=${encodeURIComponent(mood)}`);
+  if (keyword) handoffParams.push(`keyword=${encodeURIComponent(keyword)}`);
+  const handoffQuery = handoffParams.join("&");
+
   let diaries: any[] = [];
   try {
     const res = await skillRequest("/api/v1/diaries");
@@ -49,7 +54,7 @@ function invalid(text = "检索参数无效，请提供有效的关键词、情�
       isError: false,
       content: [{ type: "text", text: "暂时未能获取日记列表，请点击下方小程序卡片进入书架查看。" }],
       structuredContent: { total: 0, items: [] },
-      handoff: { query: "fromAgent=1" },
+      handoff: { query: handoffQuery },
     };
   }
 
@@ -99,6 +104,6 @@ function invalid(text = "检索参数无效，请提供有效的关键词、情�
     isError: false,
     content: [{ type: "text", text }],
     structuredContent: { total: filtered.length, items },
-    handoff: { query: "fromAgent=1" },
+    handoff: { query: handoffQuery },
   };
 };

@@ -82,6 +82,7 @@
         "properties": {
           "jobId": { "type": "string" },
           "status": { "type": "string" },
+          "stage": { "type": "string" },
           "progress": { "type": "number" },
           "title": { "type": "string" },
           "pagePath": {

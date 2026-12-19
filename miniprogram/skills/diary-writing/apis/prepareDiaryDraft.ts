@@ -19,12 +19,12 @@ function isSafeImagePath(value: unknown): value is string {
 function invalid() {
   return {
     isError: true,
-    content: [{ type: "text", text: "参数无效；只接受用户明确提供的文字、真实 YYYY-MM-DD 日期与本机临时图片路径。" }],
+    content: [{ type: "text", text: "参数无效；只接受用户明确提供的文字、真实 YYYY-MM-DD 日期、对应的 HH:mm 时间与本机临时图片路径。" }],
   };
 }
 
 (module as any).exports = async function prepareDiaryDraft(args: Record<string, any> = {}, context: Record<string, any> = {}) {
-  const allowed = ["text", "date", "imagePath"];
+  const allowed = ["text", "date", "time", "imagePath"];
   if (!args || typeof args !== "object" || Array.isArray(args) || Object.keys(args).some((k) => !allowed.includes(k))) {
     return invalid();
   }
@@ -44,11 +44,14 @@ function invalid() {
   const date = args.date;
   if (date !== undefined && !isValidDate(date)) return invalid();
 
+  const time = args.time;
+  if (time !== undefined && (!date || typeof time !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time))) return invalid();
   const imagePath = args.imagePath;
   if (imagePath !== undefined && !isSafeImagePath(imagePath)) return invalid();
 
   const query = "fromAgent=1"
     + (date ? `&date=${date}` : "")
+    + (time ? `&time=${encodeURIComponent(time)}` : "")
     + `&text=${encodeURIComponent(rawText)}`
     + (imagePath ? `&imagePath=${encodeURIComponent(String(imagePath).trim())}` : "");
 

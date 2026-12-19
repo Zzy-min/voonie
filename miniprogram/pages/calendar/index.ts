@@ -4,6 +4,8 @@
 import { authenticatedMediaUrl, thumbnailUrl, getAccessToken, getSavedUser, listDiaries, DiaryItem, getSessionScope, subscribeDiaryUpdates } from "../../utils/api";
 import type { IAppOption } from "../../app";
 
+import { summarizeMoods } from "../../utils/moodSummary";
+
 interface CalendarDay {
   id: string;
   day: number;
@@ -50,6 +52,8 @@ Page({
     monthOptions: ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"],
     selectedDate: 5,
     todayKey: "",
+    summaryDays: 0,
+    moodStats: null as ReturnType<typeof summarizeMoods> | null,
     calendarDays: [] as CalendarDay[],
     currentMonthDiaries: 0 as number,
     dayMemories: [] as DayMemory[],
@@ -77,7 +81,7 @@ Page({
   agentEntry: false,
   authRedirecting: false,
 
-  onLoad(query: { date?: string; fromAgent?: string } = {}) {
+  onLoad(query: { days?: string; date?: string; fromAgent?: string } = {}) {
     this.agentEntry = query.fromAgent === "1";
     this.stopUpdates = subscribeDiaryUpdates(() => this.fetchDiaries());
     enableHomeShareMenu();
@@ -94,12 +98,15 @@ Page({
       scrollTop: Number(saved.scrollTop) || 0,
       todayKey: toDateKey(now),
     });
+    if (this.agentEntry && !query.date && /^(?:[1-9]|[1-8]\d|90)$/.test(query.days || "")) {
+      this.setData({ summaryDays: Number(query.days), scrollTop: 0 });
+    }
     const requested = query.date;
     if (typeof requested === "string" && /^\d{4}-\d{2}-\d{2}$/.test(requested)) {
       const [year, month, selectedDate] = requested.split("-").map(Number);
       const check = new Date(year, month - 1, selectedDate);
       if (year >= 1900 && year <= 2100 && check.getFullYear() === year && check.getMonth() === month - 1 && check.getDate() === selectedDate) {
-        this.setData({ year, month, selectedDate });
+        this.setData({ year, month, selectedDate, scrollTop: 0 });
       }
     }
     this.consumeAgentHandoff();
@@ -120,10 +127,12 @@ Page({
     if (!target) return;
     this.agentEntry = this.agentEntry || !!target.fromAgent;
     const allowed = !this.agentEntry || this.ensureAgentHistoryAccount();
+    this.setData({ summaryDays: target.days || 0, scrollTop: 0, moodStats: null });
+    if (target.days && allowed && this.diariesScope === getSessionScope()) this.updateMoodStats();
     if (target.date) {
       const [year, month, selectedDate] = target.date.split("-").map(Number);
       const calendarState = this.generateCalendar({ year, month, selectedDate }, false);
-      if (allowed) this.renderTodayMemories(calendarState);
+      if (allowed) this.renderTodayMemories({ ...calendarState, loading: this.data.loading });
     }
     if (state) state.stage = "calendar_date_applied";
   },
@@ -132,16 +141,31 @@ Page({
     this.consumeAgentHandoff();
   },
 
+  updateMoodStats() {
+    const days = this.data.summaryDays;
+    if (!days) return;
+    const rows = this.allDiaries.filter(Boolean).map(d => ({
+      date: this.diaryDateKey(d), mood: String(d.mood || "").trim() || "平静",
+    }));
+    this.setData({ moodStats: summarizeMoods(days, rows) });
+  },
+
+  showCalendar() {
+    if (!this.data.summaryDays) return;
+    this.setData({ summaryDays: 0, moodStats: null });
+    this.generateCalendar();
+    this.renderTodayMemories();
+  },
+
   ensureAgentHistoryAccount() {
     if (!this.agentEntry) return true;
-    const user = getSavedUser();
-    if (getAccessToken() && user && (user.wechat_bound || user.email || user.phone)) return true;
-    // A guest or anonymous session is not a registered account: render empty calendar without reading history or hijacking to auth.
+    if (getAccessToken()) return true;
+    // Unauthenticated session: render empty calendar without hijacking to auth.
     this.fetchRevision += 1;
     this.renderRevision += 1;
     this.allDiaries = [];
     this.diariesByDate = {};
-    this.setData({ dayMemories: [], loading: false, failed: false });
+    this.setData({ moodStats: null, dayMemories: [], loading: false, failed: false });
     return false;
   },
 
@@ -165,7 +189,7 @@ Page({
       this.allDiaries = [];
       this.diariesByDate = {};
       this.generateCalendar();
-      this.setData({ dayMemories: [], failed: false });
+      this.setData({ moodStats: null, dayMemories: [], failed: false });
     }
     if (!getAccessToken()) {
       this.setData({ loading: false, failed: false });
@@ -173,7 +197,7 @@ Page({
     }
     this.setData({ loading: true, failed: false });
     try {
-      const list = await listDiaries();
+      const list = await listDiaries(this.agentEntry);
       if (scope !== getSessionScope() || revision !== this.fetchRevision) return;
       this.allDiaries = Array.isArray(list) ? list : [];
       const map: Record<string, DiaryItem[]> = {};
@@ -185,13 +209,18 @@ Page({
         map[key].push(d);
       }
       this.diariesByDate = map;
+      this.updateMoodStats();
+      if (this.data.summaryDays) {
+        this.setData({ loading: false, dayMemories: [] });
+        return;
+      }
       this.generateCalendar();
       this.renderTodayMemories();
     } catch (e) {
       if (scope !== getSessionScope() || revision !== this.fetchRevision) return;
       console.warn("Fetch diaries error:", e);
       this.renderRevision += 1;
-      this.setData({ loading: false, failed: true, dayMemories: [] });
+      this.setData({ loading: false, failed: true, moodStats: null, dayMemories: [] });
     }
   },
   onHide() { this.renderRevision += 1; if (this.thumbTimer !== null) { clearTimeout(this.thumbTimer); this.thumbTimer = null; } this.flushState(); },
@@ -329,7 +358,7 @@ Page({
       this.allDiaries = [];
       this.diariesByDate = {};
       const calendar = this.generateCalendar(patch, false);
-      this.setData({ ...calendar, dayMemories: [], failed: false });
+      this.setData({ ...calendar, moodStats: null, dayMemories: [], failed: false });
       return;
     }
     const { year, month, selectedDate } = { ...this.data, ...patch };
@@ -343,7 +372,7 @@ Page({
       id: d.id,
       title: d.title || "未命名手帐",
       mood: d.mood || "平静",
-      time: this.formatTime(d.created_at),
+      time: this.formatTime(d.entry_date || d.created_at),
       image_url: placeholder,
       summary: (d.full_content || d.summary || "").replace(/\s+/g, " ").slice(0, 68),
       imageCount: Array.isArray(d.panels) ? d.panels.filter((panel) => panel.image_url).length : 0,

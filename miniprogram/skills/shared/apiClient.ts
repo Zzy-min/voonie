@@ -118,7 +118,7 @@ function getSessionUserScope(): string {
   return "";
 }
 
-function setTokens(accessToken: string, refreshToken?: string, userId?: string): void {
+function setTokens(accessToken: string, refreshToken?: string, userId?: string, userProfile?: Record<string, any>): void {
   const w = getWx();
   if (!w || typeof w.setStorageSync !== "function") return;
   const nextUser = (userId && String(userId).trim()) || decodeJwtSub(accessToken);
@@ -127,9 +127,13 @@ function setTokens(accessToken: string, refreshToken?: string, userId?: string):
       const prevUser = String(w.getStorageSync?.(SESSION_USER_KEY) || "").trim();
       if (prevUser && prevUser !== nextUser) {
         w.removeStorageSync?.(`${RECOVERY_DRAFTS_PREFIX}${prevUser}`);
+        w.removeStorageSync?.(`voling_agent_jobs:${prevUser}`);
         w.removeStorageSync?.(LEGACY_RECOVERY_DRAFT_KEY);
       }
       w.setStorageSync(SESSION_USER_KEY, nextUser);
+      if (userProfile && typeof userProfile === "object") {
+        w.setStorageSync(`voling_profile:${nextUser}`, userProfile);
+      }
     } catch {}
   }
   if (accessToken) w.setStorageSync(ACCESS_TOKEN_KEY, accessToken);
